@@ -11,7 +11,7 @@ Reverse-engineering notes, evidence, tools, and reproducible integration work fo
 - A context-aware passive generator lifecycle state machine.
 - A tested Victron Cerbo GX connected-genset bridge with runit installer, rollback path, D-Bus integration, tanks, batteries, and diagnostics.
 - A native Cerbo GX **Smart Anchor Watch & Alarm Service** with geodesic projection, multi-hour Cairo vector chart & wind strip plot rendering, multi-sensor marine alarms, Scheiber deck light automation, and interactive Telegram control ([`docs/ANCHOR_WATCH.md`](docs/ANCHOR_WATCH.md)).
-- A live-validated Signal K -> NMEA 2000 tank path using PGN 127505, including B&G Zeus3 compatibility guidance.
+- A live-validated Venus OS native NMEA 2000 tank path using PGN 127505, including B&G Zeus3 compatibility guidance.
 - Wiring/setup instructions for the SH-C30A on Raspberry Pi and Cerbo GX.
 - A mapping register with datatypes, endianness, scales, offsets, units, observed ranges, confidence, and proposed NMEA 2000 PGNs.
 - A validation plan for the batteries, chargers, source panels, generator, and tanks.
@@ -102,7 +102,7 @@ tanks.fuel.91
 tanks.fuel.92
 ```
 
-The standard `signalk-to-nmea2000` plugin has been live-tested forwarding them as PGN 127505 Fluid Level using NMEA tank instances 6, 7, and 8. Signal K then received those PGNs back from the VE.Can/NMEA 2000 connection with matching level and capacity values, proving the output was present on the NMEA 2000 bus.
+Venus OS native NMEA 2000-out publishes them as PGN 127505 Fluid Level using NMEA tank instances 6, 7, and 8. Signal K receives those PGNs back from the VE.Can/NMEA 2000 connection with matching level and capacity values. The custom `scheiber-n2k` gateway and the `signalk-to-nmea2000` plugin must not publish these tanks in parallel.
 
 The live mapping and B&G Zeus3 display/setup guidance are in [`docs/SIGNALK_NMEA2000.md`](docs/SIGNALK_NMEA2000.md). The consolidated standard-PGN register is in [`docs/NMEA2000_MAPPING.md`](docs/NMEA2000_MAPPING.md).
 

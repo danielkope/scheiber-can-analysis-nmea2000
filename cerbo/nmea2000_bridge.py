@@ -2,12 +2,14 @@
 """Scheiber NMEA 2000 Gateway Bridge for Victron Cerbo GX.
 
 Publishes:
-  1. PGN 127505 (Fluid Level) for Fresh Water (Inst 0, Water), Diesel 1 (Inst 0, Fuel), Diesel 2 (Inst 1, Fuel).
-  2. PGN 127508 (Battery Status) for Port Starter, Starboard Starter, and Generator Starter batteries.
-  3. PGN 127501 (Binary Switch Bank Status) for all 15 Scheiber Multibloc V8 switch channels.
-  4. PGN 60928 (ISO Address Claim), PGN 126464 (PGN List), PGN 126996 (Product Information), PGN 126998 (Configuration Information).
+  1. PGN 127508 (Battery Status) for Port Starter, Starboard Starter, and Generator Starter batteries.
+  2. PGN 127501 (Binary Switch Bank Status) for all 15 Scheiber Multibloc V8 switch channels.
+  3. PGN 60928 (ISO Address Claim), PGN 126464 (PGN List), PGN 126996 (Product Information), PGN 126998 (Configuration Information).
 Consumes:
   1. PGN 127502 (Binary Switch Bank Control) from B&G Zeus3 chartplotter and updates D-Bus switch states.
+
+Tank PGN 127505 is deliberately not published here. Venus OS exports the native
+tank D-Bus services to NMEA 2000 as the canonical instances 6, 7, and 8.
 """
 
 import os
@@ -24,15 +26,6 @@ DEVICE_FUNCTION = 140    # Binary Event Monitor / Load Controller / Digital Swit
 DEVICE_CLASS = 30        # Electrical Distribution
 SYSTEM_INSTANCE = 0
 INDUSTRY_GROUP = 4       # Marine
-
-# Tank definitions to publish as PGN 127505 (Fluid Level)
-# (fluid_instance, fluid_type, dbus_service, name)
-# Fluid types: 0 = Fuel/Diesel, 1 = Fresh Water, 2 = Waste Water, 5 = Black Water
-TANK_PGN_DEFS = [
-    (0, 1, "com.victronenergy.tank.scheiber_fresh", "Fresh Water Tank"),
-    (0, 0, "com.victronenergy.tank.scheiber_diesel1", "Port Diesel Tank"),
-    (1, 0, "com.victronenergy.tank.scheiber_diesel2", "Starboard Diesel Tank"),
-]
 
 # Battery definitions to publish as PGN 127508 (Battery Status)
 BATTERY_PGN_DEFS = [
@@ -56,23 +49,6 @@ def build_name_u64(uniq_id, mfg_code, dev_inst, dev_func, dev_class, sys_inst, i
     name |= ((ind_grp & 0x07) << 60)
     name |= (1 << 63)  # Arbitrary Address Capable
     return name
-
-
-def encode_pgn127505_fluid_level(fluid_inst, fluid_type, level_pct, capacity_m3=None):
-    """Encode standard NMEA 2000 PGN 127505 (Fluid Level)."""
-    byte0 = ((int(fluid_inst) & 0x0F) << 4) | (int(fluid_type) & 0x0F)
-    
-    # Level: 0.004% per bit (level_pct * 250)
-    l_clamped = max(0.0, min(100.0, float(level_pct)))
-    l_raw = int(round(l_clamped * 250.0))
-    
-    # Capacity: 0.1 L per bit (m3 * 10000)
-    if capacity_m3 is not None and float(capacity_m3) > 0.0:
-        c_raw = int(round(float(capacity_m3) * 10000.0))
-    else:
-        c_raw = 0xFFFFFFFF
-        
-    return struct.pack("<BHIB", byte0, l_raw, c_raw, 0xFF)
 
 
 def encode_pgn127508_battery(inst, voltage_v, seq_id=0):
@@ -121,7 +97,7 @@ def encode_pgn126464_pgn_list(list_type=0):
     list_type: 0 = Transmit PGN list, 1 = Receive PGN list
     """
     if list_type == 0:
-        pgns = [59392, 59904, 60928, 126464, 126996, 126998, 127501, 127505, 127508]
+        pgns = [59392, 59904, 60928, 126464, 126996, 126998, 127501, 127508]
     else:
         pgns = [59392, 59904, 127502]
         
@@ -149,7 +125,7 @@ def encode_pgn126996_product_info(model_id="Scheiber Switch Gateway", sw_ver="v2
     return payload
 
 
-def encode_pgn126998_config_info(desc1="Fresh Water & Port/Stbd Fuel", desc2="Starter Batteries & 15-Ch Switches", mfg_info="Victron / Scheiber Gateway"):
+def encode_pgn126998_config_info(desc1="Starter Batteries", desc2="15-Ch Digital Switching", mfg_info="Victron / Scheiber Gateway"):
     """Encode PGN 126998 Configuration Information (variable length)."""
     def encode_str_field(s):
         b = s.encode("utf-8", errors="replace")
@@ -194,7 +170,6 @@ class Nmea2000Bridge:
         self.name_bytes = struct.pack("<Q", self.name_u64)
         
         self.switch_states = [0] * NUM_SWITCH_CHANNELS
-        self.last_tank_pub = 0.0
         self.last_battery_pub = 0.0
         self.last_switch_pub = 0.0
         self.seq_id = 0
@@ -300,25 +275,6 @@ class Nmea2000Bridge:
                         print(f"[N2K Bridge] Switch channel {ch} changed to {new_val}; publishing PGN 127501", flush=True)
                         self.publish_switch_bank_status()
 
-    def publish_tank_status(self):
-        """Publish PGN 127505 (Fluid Level) for Fresh Water and Diesel tanks."""
-        for fluid_inst, fluid_type, service_name, name in TANK_PGN_DEFS:
-            try:
-                obj = self.bus.get_object(service_name, "/Level")
-                lvl = obj.GetValue(dbus_interface="com.victronenergy.BusItem")
-                if lvl is not None:
-                    cap = None
-                    try:
-                        obj_cap = self.bus.get_object(service_name, "/Capacity")
-                        cap = obj_cap.GetValue(dbus_interface="com.victronenergy.BusItem")
-                    except Exception:
-                        pass
-                    payload = encode_pgn127505_fluid_level(fluid_inst, fluid_type, float(lvl), cap)
-                    can_id = (6 << 26) | (0x1F211 << 8) | self.addr
-                    self.send_can_frame(can_id, payload)
-            except Exception:
-                pass
-
     def publish_battery_status(self):
         """Publish PGN 127508 (Battery Status) for each starter battery."""
         for inst, service_name, name in BATTERY_PGN_DEFS:
@@ -394,8 +350,6 @@ class Nmea2000Bridge:
                         self.send_fast_packet(126998, cfg_payload, dest=src)
                     elif req_pgn == 127501:
                         self.publish_switch_bank_status()
-                    elif req_pgn == 127505:
-                        self.publish_tank_status()
                     elif req_pgn == 127508:
                         self.publish_battery_status()
                         
@@ -420,11 +374,6 @@ class Nmea2000Bridge:
     def timer_tick(self):
         now = time.monotonic()
         
-        # Publish tanks every 2.0s (0.5 Hz)
-        if now - self.last_tank_pub >= 2.0:
-            self.publish_tank_status()
-            self.last_tank_pub = now
-            
         # Publish batteries every 1.0s (1.0 Hz)
         if now - self.last_battery_pub >= 1.0:
             self.publish_battery_status()

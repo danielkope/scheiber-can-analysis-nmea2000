@@ -24,18 +24,6 @@ def test_build_name_u64():
     assert ((name >> 63) & 0x01) == 1
 
 
-def test_encode_pgn127505_fluid_level():
-    # Fresh Water: Instance 0, Fluid Type 1 (Water), 51.0%, 0.600 m3 (600 L)
-    payload = n2k_bridge.encode_pgn127505_fluid_level(0, 1, 51.0, 0.6)
-    assert len(payload) == 8
-    byte0, l_raw, c_raw, res = struct.unpack("<BHIB", payload)
-    assert (byte0 >> 4) == 0 # Instance 0
-    assert (byte0 & 0x0F) == 1 # Fresh Water
-    assert l_raw == 12750 # 51.0 * 250
-    assert c_raw == 6000 # 600.0 L (0.1 L units)
-    assert res == 0xFF
-
-
 def test_encode_pgn127508_battery():
     payload = n2k_bridge.encode_pgn127508_battery(1, 13.3, 42)
     assert len(payload) == 8
@@ -83,13 +71,19 @@ def test_encode_pgn126996_product_info():
 
 
 def test_encode_pgn126998_config_info():
-    payload = n2k_bridge.encode_pgn126998_config_info("Fresh Water", "Diesel", "Victron")
+    payload = n2k_bridge.encode_pgn126998_config_info("Starter Batteries", "Digital Switching", "Victron")
     assert len(payload) > 0
 
 def test_encode_pgn126464_pgn_list():
     tx_list = n2k_bridge.encode_pgn126464_pgn_list(0)
     assert tx_list[0] == 0
-    assert len(tx_list) == 1 + 9 * 3
+    assert len(tx_list) == 1 + 8 * 3
+    tx_pgns = {
+        tx_list[i] | (tx_list[i + 1] << 8) | (tx_list[i + 2] << 16)
+        for i in range(1, len(tx_list), 3)
+    }
+    assert 127505 not in tx_pgns
+    assert {127501, 127508}.issubset(tx_pgns)
     
     rx_list = n2k_bridge.encode_pgn126464_pgn_list(1)
     assert rx_list[0] == 1

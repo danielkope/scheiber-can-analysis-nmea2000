@@ -354,7 +354,7 @@ jq '.pipedProviders[] | select(.id == "n2k-on-ve.can-socket") | .pipeElements[].
 ```
 
 #### Step 4: Verify NMEA 2000 Gateway Service (`scheiber-n2k`)
-Ensure `/service/scheiber-n2k` is actively broadcasting standard PGNs on `can1`:
+Ensure `/service/scheiber-n2k` is actively broadcasting its non-tank standard PGNs on `can1`. Tank PGN 127505 is deliberately excluded because Venus OS already publishes it:
 ```bash
 # Check service process
 ps | grep -i nmea2000_bridge
@@ -364,15 +364,16 @@ python3 /tmp/monitor_n2k.py
 ```
 
 Expected output:
-* `PGN 127505` (Fluid Level): Fresh Water (Inst 0, 600L), Diesel 1 (Inst 0, 500L), Diesel 2 (Inst 1, 500L)
 * `PGN 127508` (Battery Status): Port (Inst 0), Starboard (Inst 1), Generator (Inst 2)
 * `PGN 127501` (Binary Switch Bank): Bank 1 (15 Channels - Scheiber Multibloc V8)
+
+The gateway at address `0x69` must neither broadcast nor advertise PGN 127505. The only tank sources should be the native Venus instances 6, 7, and 8.
 
 #### Step 5: Refresh Chartplotter Data Sources (B&G Zeus3)
 On the B&G Zeus3 screen:
 1. Navigate to **Settings &rarr; Network &rarr; Sources**.
 2. Tap **Auto Select** to re-bind to the newly claimed N2K dynamic source addresses.
-3. Under **Fuel** and **Fresh Water**, confirm Port Fuel (Inst 0), Starboard Fuel (Inst 1), and Fresh Water (Inst 0) are acquired.
+3. Under **Fuel** and **Fresh Water**, select Fresh Water (Inst 6), Port Fuel (Inst 7), and Starboard Fuel (Inst 8). Remove or ignore cached instance-0/1 sources from the older custom publisher.
 
 ---
 

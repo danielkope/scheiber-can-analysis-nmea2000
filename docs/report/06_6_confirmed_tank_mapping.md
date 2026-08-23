@@ -28,5 +28,4 @@ CAN ID 0x02040580 is an eight-byte frame containing four big-endian unsigned 16-
 
 *Figure 3. Median tank levels and derived litres.*
 
-For NMEA 2000 translation, use PGN 127505 with water instance 0 and fuel instances 1 and 2. Preserve capacity as 600 L, 500 L, and 500 L. The fourth Scheiber word should not be forwarded until its meaning is known.
-
+On this Cerbo, Venus OS native NMEA 2000-out publishes PGN 127505 as water instance 6 and fuel instances 7 and 8. Do not add a custom instance-0/1 tank publisher in parallel. Preserve capacity as 600 L, 500 L, and 500 L. The fourth Scheiber word should not be forwarded until its meaning is known.

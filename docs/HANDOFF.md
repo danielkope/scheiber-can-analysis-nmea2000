@@ -105,7 +105,7 @@ tanks.fuel.91
 tanks.fuel.92
 ```
 
-Current `signalk-to-nmea2000` mappings:
+Native Venus NMEA 2000-out mappings (the Signal K tank converter is disabled):
 
 ```text
 tanks.freshWater.90 -> PGN 127505 instance 6 Water
@@ -122,6 +122,8 @@ tanks.fuel.8        source n2k-on-ve.can-socket.211 (127505)
 ```
 
 The looped-back values matched the Venus values. The `209/210/211` values are NMEA source addresses, not tank instances, and should not be treated as stable configuration identifiers.
+
+The custom `scheiber-n2k` gateway deliberately excludes PGN 127505. This prevents the obsolete Water 0 / Fuel 0 / Fuel 1 sources from duplicating the native Venus instances 6 / 7 / 8.
 
 B&G Zeus3 published specifications include PGN 127505 as a receive PGN, so the standard on-bus representation is compatible with the plotter. See `docs/SIGNALK_NMEA2000.md` for display/source setup guidance and troubleshooting.
 
