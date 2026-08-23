@@ -59,6 +59,32 @@
     ]
   },
   {
+    "id": "mastervolt_supplying_house_in",
+    "type": "victron-input-custom",
+    "z": "scheiber_ac_power_tab",
+    "service": "com.victronenergy.genset.scheiber",
+    "path": "/Scheiber/MastervoltSupplyingHouseText",
+    "serviceObj": {
+      "service": "com.victronenergy.genset.scheiber",
+      "name": "Scheiber Genset & AC Panels"
+    },
+    "pathObj": {
+      "path": "/Scheiber/MastervoltSupplyingHouseText",
+      "type": "string",
+      "name": "Mastervolt Supplying House"
+    },
+    "name": "Mastervolt Supplying House",
+    "onlyChanges": false,
+    "roundValues": "disabled",
+    "x": 170,
+    "y": 210,
+    "wires": [
+      [
+        "process_ac_routing"
+      ]
+    ]
+  },
+  {
     "id": "ac_panel_source_in",
     "type": "victron-input-custom",
     "z": "scheiber_ac_power_tab",
@@ -141,7 +167,7 @@
     "type": "function",
     "z": "scheiber_ac_power_tab",
     "name": "AC Routing & Power Flow Matrix",
-    "func": "// Maintain cached state of all AC inputs\nlet state = context.get('ac_state') || {\n    house_source: 'OFF',\n    ac_source: 'OFF',\n    mastervolt_inverter: 'OFF',\n    house_voltage: 0,\n    ac_voltage: 0,\n    last_updated: null\n};\n\nif (msg.topic && msg.topic.includes('HousePanelAppliedSourceText')) {\n    state.house_source = msg.payload || 'OFF';\n} else if (msg.topic && msg.topic.includes('MastervoltInverterStateText')) {\n    state.mastervolt_inverter = msg.payload || 'OFF';\n} else if (msg.topic && msg.topic.includes('AcPanelAppliedSourceText')) {\n    state.ac_source = msg.payload || 'OFF';\n} else if (msg.topic && msg.topic.includes('HousePanelVoltage')) {\n    state.house_voltage = parseFloat(msg.payload) || 0;\n} else if (msg.topic && msg.topic.includes('AcPanelVoltage')) {\n    state.ac_voltage = parseFloat(msg.payload) || 0;\n}\n\nstate.last_updated = new Date().toISOString();\ncontext.set('ac_state', state);\n\nlet summary = 'House: ' + state.house_source + ' (' + state.house_voltage + 'V) | ' +\n              'A/C: ' + state.ac_source + ' (' + state.ac_voltage + 'V) | ' +\n              'Mastervolt 2000W: ' + state.mastervolt_inverter;\n\nnode.status({\n    fill: (state.mastervolt_inverter === 'ON' || state.house_source !== 'OFF') ? 'green' : 'grey',\n    shape: 'dot',\n    text: summary\n});\n\nmsg.payload = {\n    summary: summary,\n    house: {\n        source: state.house_source,\n        voltage_v: state.house_voltage,\n        active: state.house_source !== 'OFF' || state.house_voltage > 50\n    },\n    air_conditioning: {\n        source: state.ac_source,\n        voltage_v: state.ac_voltage,\n        active: state.ac_source !== 'OFF' || state.ac_voltage > 50\n    },\n    mastervolt_inverter: {\n        state: state.mastervolt_inverter,\n        inverting: state.mastervolt_inverter === 'ON'\n    },\n    timestamp: state.last_updated\n};\n\nreturn msg;\n",
+    "func": "// Maintain cached state of all AC inputs.\nlet state = context.get('ac_state') || {\n    house_source: 'OFF',\n    ac_source: 'OFF',\n    mastervolt_inverter: 'OFF',\n    mastervolt_supplying_house: 'NO',\n    house_voltage: 0,\n    ac_voltage: 0,\n    last_updated: null\n};\n\nif (msg.topic && msg.topic.includes('HousePanelAppliedSourceText')) {\n    state.house_source = msg.payload || 'OFF';\n} else if (msg.topic && msg.topic.includes('MastervoltInverterStateText')) {\n    state.mastervolt_inverter = msg.payload || 'OFF';\n} else if (msg.topic && msg.topic.includes('MastervoltSupplyingHouseText')) {\n    state.mastervolt_supplying_house = msg.payload || 'NO';\n} else if (msg.topic && msg.topic.includes('AcPanelAppliedSourceText')) {\n    state.ac_source = msg.payload || 'OFF';\n} else if (msg.topic && msg.topic.includes('HousePanelVoltage')) {\n    state.house_voltage = parseFloat(msg.payload) || 0;\n} else if (msg.topic && msg.topic.includes('AcPanelVoltage')) {\n    state.ac_voltage = parseFloat(msg.payload) || 0;\n}\n\nstate.last_updated = new Date().toISOString();\ncontext.set('ac_state', state);\n\nconst mastervoltRole = state.mastervolt_supplying_house === 'YES' ? 'supplying House' : 'standby fallback';\nlet summary = 'House: ' + state.house_source + ' (' + state.house_voltage + 'V) | ' +\n              'A/C: ' + state.ac_source + ' (' + state.ac_voltage + 'V) | ' +\n              'Mastervolt 2000W: ' + state.mastervolt_inverter + ' (' + mastervoltRole + ')';\n\nnode.status({\n    fill: (state.mastervolt_inverter === 'ON' || state.house_source !== 'OFF') ? 'green' : 'grey',\n    shape: 'dot',\n    text: summary\n});\n\nmsg.payload = {\n    summary: summary,\n    house: {\n        source: state.house_source,\n        voltage_v: state.house_voltage,\n        active: state.house_source !== 'OFF' || state.house_voltage > 50\n    },\n    air_conditioning: {\n        source: state.ac_source,\n        voltage_v: state.ac_voltage,\n        active: state.ac_source !== 'OFF' || state.ac_voltage > 50\n    },\n    mastervolt_inverter: {\n        enabled: state.mastervolt_inverter === 'ON',\n        supplying_house: state.mastervolt_supplying_house === 'YES'\n    },\n    timestamp: state.last_updated\n};\n\nreturn msg;\n",
     "outputs": 1,
     "noerr": 0,
     "initialize": "",

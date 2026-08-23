@@ -16,7 +16,7 @@ SWITCH_TX_ENABLED="${SWITCH_TX_ENABLED:-1}"
 SWITCH_RTR_ENABLED="${SWITCH_RTR_ENABLED:-1}"
 RAW_BASE="${RAW_BASE:-https://raw.githubusercontent.com/danielkope/scheiber-can-analysis-nmea2000/main/cerbo}"
 SELF_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
-EXPECTED_BRIDGE_SHA256="f3fecabfb42530c2fc9dc3007fbd0036092a33e4e10a57adc2242a0efd45f3bc"
+EXPECTED_BRIDGE_SHA256="83b555c1ed77cf60bf38b441e3e04c088d1c6ae74089a4f99b638492782908d4"
 RC_LOCAL="${RC_LOCAL:-/data/rc.local}"
 MAIN_MARKER="# scheiber-gx persistent runit service"
 SWITCH_MARKER="# scheiber-switch persistent runit service"
@@ -27,7 +27,7 @@ if [ "$(id -u)" != "0" ]; then
     exit 1
 fi
 
-for cmd in python3 ip sha256sum ln chmod mkdir mv cp rm grep awk; do
+for cmd in python3 ip sha256sum ln chmod mkdir mv cp rm grep awk patch; do
     command -v "$cmd" >/dev/null 2>&1 || {
         echo "ERROR: required command not found: $cmd" >&2
         exit 1
@@ -81,6 +81,9 @@ fetch_file "service-n2k/log/run" "$STAGE/run-n2k-log"
 fetch_file "node-red-anchor-light-flow.json" "$STAGE/node-red-anchor-light-flow.json"
 fetch_file "node-red-bilge-alarms-flow.json" "$STAGE/node-red-bilge-alarms-flow.json"
 fetch_file "node-red-ac-power-flow.json" "$STAGE/node-red-ac-power-flow.json"
+fetch_file "node-red-house-charger-flow.json" "$STAGE/node-red-house-charger-flow.json"
+fetch_file "systemcalc-acinput-active-source.patch" "$STAGE/systemcalc-acinput-active-source.patch"
+fetch_file "gui-rssystem-selector.patch" "$STAGE/gui-rssystem-selector.patch"
 
 python3 -m py_compile \
     "$STAGE/bridge.py" \
@@ -176,6 +179,9 @@ mv "$STAGE/run-n2k-log" "$APP_DIR/service-n2k/log/run"
 mv "$STAGE/node-red-anchor-light-flow.json" "$APP_DIR/node-red-anchor-light-flow.json"
 mv "$STAGE/node-red-bilge-alarms-flow.json" "$APP_DIR/node-red-bilge-alarms-flow.json"
 mv "$STAGE/node-red-ac-power-flow.json" "$APP_DIR/node-red-ac-power-flow.json"
+mv "$STAGE/node-red-house-charger-flow.json" "$APP_DIR/node-red-house-charger-flow.json"
+mv "$STAGE/systemcalc-acinput-active-source.patch" "$APP_DIR/systemcalc-acinput-active-source.patch"
+mv "$STAGE/gui-rssystem-selector.patch" "$APP_DIR/gui-rssystem-selector.patch"
 chmod 755 \
     "$APP_DIR/bridge.py" \
     "$APP_DIR/resolve_can_interface.py" \
@@ -185,7 +191,7 @@ chmod 755 \
     "$APP_DIR/service-switch/run" \
     "$APP_DIR/service-n2k/run" \
     "$APP_DIR/service-n2k/log/run"
-chmod 644 "$APP_DIR/scheiber_switch_protocol.py" "$APP_DIR/node-red-anchor-light-flow.json" "$APP_DIR/node-red-bilge-alarms-flow.json" "$APP_DIR/node-red-ac-power-flow.json"
+chmod 644 "$APP_DIR/scheiber_switch_protocol.py" "$APP_DIR/node-red-anchor-light-flow.json" "$APP_DIR/node-red-bilge-alarms-flow.json" "$APP_DIR/node-red-ac-power-flow.json" "$APP_DIR/node-red-house-charger-flow.json" "$APP_DIR/systemcalc-acinput-active-source.patch" "$APP_DIR/gui-rssystem-selector.patch"
 rm -rf "$STAGE"
 
 # Remove obsolete packaging files from earlier installer revisions.
@@ -302,7 +308,7 @@ try:
         json.dump(flows, f, indent=2)
 except Exception as e:
     sys.exit(1)
-" "$candidate_flow" "$APP_DIR/node-red-anchor-light-flow.json" "$APP_DIR/node-red-bilge-alarms-flow.json" "$APP_DIR/node-red-ac-power-flow.json" 2>/dev/null; then
+" "$candidate_flow" "$APP_DIR/node-red-anchor-light-flow.json" "$APP_DIR/node-red-bilge-alarms-flow.json" "$APP_DIR/node-red-ac-power-flow.json" "$APP_DIR/node-red-house-charger-flow.json" 2>/dev/null; then
             chown nodered:nodered "$candidate_flow" 2>/dev/null || true
             chmod 644 "$candidate_flow" 2>/dev/null || true
             nodered_status="installed to $candidate_flow"
@@ -313,52 +319,6 @@ except Exception as e:
         fi
     fi
 done
-
-# Ensure dbus-systemcalc-py delegates/acinput.py properly distinguishes genset from grid
-if [ -f /opt/victronenergy/dbus-systemcalc-py/delegates/acinput.py ]; then
-    python3 -c "
-import re
-path = '/opt/victronenergy/dbus-systemcalc-py/delegates/acinput.py'
-try:
-    with open(path, 'r', encoding='utf-8') as f:
-        text = f.read()
-    pattern = r'(\\t+sources = zip\\([\\s\\S]*?newvalues\\[\\\'/Ac/In/NumberOfAcInputs\\\'\\] = input_count)'
-    replacement = '''\\t\\t\\tsources = [
-\\t\\t\\t\\t(s, 3 if 'shore' in s.service.lower() else 1) for s in [self.gridmeter] if s is not None
-\\t\\t\\t] + [
-\\t\\t\\t\\t(s, 2) for s in [self.gensetmeter] if s is not None
-\\t\\t\\t]
-\\t\\t\\tany_active = False
-\\t\\t\\tfor source, t in sources:
-\\t\\t\\t\\tif t == 2:
-\\t\\t\\t\\t\\tst = self._dbusmonitor.get_value(source.service, '/StatusCode')
-\\t\\t\\t\\t\\tv = self._dbusmonitor.get_value(source.service, '/Ac/L1/Voltage')
-\\t\\t\\t\\t\\tactive = bool(st in (1, 8) or (v is not None and v > 50))
-\\t\\t\\t\\telif t in (1, 3):
-\\t\\t\\t\\t\\tconn = self._dbusmonitor.get_value(source.service, '/Connected')
-\\t\\t\\t\\t\\tv = self._dbusmonitor.get_value(source.service, '/Ac/L1/Voltage')
-\\t\\t\\t\\t\\tactive = bool(conn == 1 or (v is not None and v > 50))
-\\t\\t\\t\\telse:
-\\t\\t\\t\\t\\tactive = bool(input_count == 0)
-\\t\\t\\t\\tnewvalues.update(self.input_tree(input_count, source.service, source.instance, t, int(active)))
-\\t\\t\\t\\tif active and not any_active:
-\\t\\t\\t\\t\\tnewvalues['/Ac/ActiveIn/ServiceType'] = source.service.split(\".\")[2]
-\\t\\t\\t\\t\\tnewvalues['/Ac/ActiveIn/Source'] = t
-\\t\\t\\t\\t\\tany_active = True
-\\t\\t\\t\\tinput_count += 1
-\\t\\t\\tnewvalues['/Ac/In/NumberOfAcInputs'] = input_count'''
-    if re.search(pattern, text):
-        new_text = re.sub(pattern, replacement, text, count=1)
-        with open(path, 'w', encoding='utf-8') as f:
-            f.write(new_text)
-except Exception:
-    pass
-" 2>/dev/null || true
-    python3 -m py_compile /opt/victronenergy/dbus-systemcalc-py/delegates/acinput.py 2>/dev/null || true
-    if [ -n "$SVC" ]; then
-        "$SVC" -t /service/dbus-systemcalc-py 2>/dev/null || true
-    fi
-fi
 
 # Ensure VE.Can NMEA 2000 Gateway is enabled on can1 (NMEA 2000) and disabled on can0 (Scheiber)
 dbus -y com.victronenergy.settings /Settings/Vecan/can1/N2kGatewayEnabled SetValue 1 2>/dev/null || true

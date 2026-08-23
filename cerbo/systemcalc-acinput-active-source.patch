@@ -1,0 +1,12 @@
+--- opt/victronenergy/dbus-systemcalc-py/delegates/acinput.py
++++ opt/victronenergy/dbus-systemcalc-py/delegates/acinput.py
+@@ -204,6 +204,9 @@
+ 					newvalues.update(self.input_tree(input_count, source.service, source.instance, t, int(active)))
+ 					if active:
+ 						newvalues['/Ac/ActiveIn/ServiceType'] = source.service.split(".")[2]
++				if active:
++					# Scheiber: publish the active type for non-VE.Bus AC systems.
++					newvalues['/Ac/ActiveIn/Source'] = t
+ 				input_count += 1
+ 
+ 			newvalues['/Ac/In/NumberOfAcInputs'] = input_count

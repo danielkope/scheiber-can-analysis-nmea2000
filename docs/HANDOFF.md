@@ -155,14 +155,21 @@ Applied source: `02400B90` AC and `02400B88` House; enum `01 OFF / 02 SHORE / 04
 
 Request IDs `02420B90` / `02420B88` are documented but not transmitted by the bridge.
 
+The receive-only `com.victronenergy.acsystem.scheiber_house` service maps the
+House selector into Venus OS as input 1 = Shore and input 2 = Generator. Its
+`/Ac/ActiveIn/ActiveInput` follows only confirmed House applied-state feedback;
+the always-enabled Mastervolt fallback does not displace an applied external
+source. The independent A/C selector is retained on `/Scheiber/AcPanel*`
+diagnostic paths because stock GUI-v2 supports only one system active-input
+selector on Overview.
+
 ## Deferred work
 
 1. Post-stop queued START until `OFF_IDLE`.
-2. Optional synthetic `com.victronenergy.acsystem.scheiber` for correct Shore/Generator topology/UI on systems with no VE.Bus/acsystem. Keep source selection receive-only and do not expose unsupported control paths.
-3. Labelled HVAC/air-conditioning CAN capture now that the units can be operated one at a time.
-4. Engine A/B physical identity and scale validation.
-5. Physical house-battery 1-6 ordering.
-6. Additional NMEA 2000 telemetry, starting with generator-starter voltage. Do not publish candidate house current or experimental engine-battery data as authoritative values.
+2. Labelled HVAC/air-conditioning CAN capture now that the units can be operated one at a time.
+3. Engine A/B physical identity and scale validation.
+4. Physical house-battery 1-6 ordering.
+5. Additional NMEA 2000 telemetry, starting with generator-starter voltage. Do not publish candidate house current or experimental engine-battery data as authoritative values.
 
 ## Service/debug commands
 

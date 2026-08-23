@@ -1,0 +1,136 @@
+--- opt/victronenergy/gui-v2/Victron/VenusOS/pages/settings/devicelist/rs/PageRsSystem.qml
++++ opt/victronenergy/gui-v2/Victron/VenusOS/pages/settings/devicelist/rs/PageRsSystem.qml
+@@ -39,7 +39,15 @@
+ 			ListText {
+ 				text: CommonWords.state
+-				secondaryText: Global.system.systemStateToText(dataItem.value)
++				// Scheiber selector services provide a vessel-specific routing label.
++				secondaryText: selectorStateText.valid
++						? selectorStateText.value
++						: Global.system.systemStateToText(dataItem.value)
+ 				dataItem.uid: root.bindPrefix + "/State"
++
++				VeQuickItem {
++					id: selectorStateText
++					uid: root.bindPrefix + "/Scheiber/SelectorStateText"
++				}
+ 			}
+ 
+ 			SettingsColumn {
+--- opt/victronenergy/gui-v2/Victron/VenusOS/components/listitems/ListActiveAcInput.qml
++++ opt/victronenergy/gui-v2/Victron/VenusOS/components/listitems/ListActiveAcInput.qml
+@@ -12,16 +12,32 @@
+ 	property string bindPrefix
+ 
++	readonly property VeQuickItem activeInputType: acActiveInput.value === 0 ? acInput1Type
++			: acActiveInput.value === 1 ? acInput2Type
++			: null
++
+ 	VeQuickItem {
+ 		id: acActiveInput
+ 
+ 		uid: root.bindPrefix + "/Ac/ActiveIn/ActiveInput"
+ 	}
+ 
++	VeQuickItem {
++		id: acInput1Type
++		uid: root.bindPrefix + "/Ac/In/1/Type"
++	}
++
++	VeQuickItem {
++		id: acInput2Type
++		uid: root.bindPrefix + "/Ac/In/2/Type"
++	}
++
+ 	//% "Active AC Input"
+ 	text: qsTrId("vebus_device_active_ac_input")
+ 
+ 	// ActiveInput value is 0-based index.
+ 	secondaryText: acActiveInput.valid && acActiveInput.value !== VenusOS.AcInputs_InputSource_Inverting
+-			? CommonWords.acInputFromIndex(acActiveInput.value)
++			? (root.activeInputType && root.activeInputType.valid
++				? Global.acInputs.sourceToText(root.activeInputType.value)
++				: CommonWords.acInputFromIndex(acActiveInput.value))
+ 			: CommonWords.disconnected
+ }
+--- opt/victronenergy/gui-v2/Victron/VenusOS/components/RsSystemAcIODisplay.qml
++++ opt/victronenergy/gui-v2/Victron/VenusOS/components/RsSystemAcIODisplay.qml
+@@ -11,6 +11,13 @@
+ 
+ 	property string serviceUid
+ 
++	// Scheiber: follow the AC system's selected input instead of hard-coding input 1.
++	readonly property VeQuickItem activeInput: VeQuickItem {
++		uid: root.serviceUid + "/Ac/ActiveIn/ActiveInput"
++	}
++
++	readonly property int activeInputNumber: activeInput.valid && activeInput.value >= 0 && activeInput.value < 2 ? activeInput.value + 1 : 1
++
+ 	width: parent ? parent.width : 0
+ 	sourceComponent: numberOfPhases.value === 1 ? singlePhaseAcInOut
+ 				   : numberOfPhases.value === 3 ? threePhaseTables : null
+@@ -33,7 +40,7 @@
+ 
+ 			PVCFListQuantityGroup {
+ 				text: CommonWords.ac_in
+-				data: AcPhase { serviceUid: root.serviceUid + "/Ac/In/1/" + singlePhaseName }
++				data: AcPhase { serviceUid: root.serviceUid + "/Ac/In/" + root.activeInputNumber + "/" + singlePhaseName }
+ 			}
+ 
+ 			PVCFListQuantityGroup {
+--- opt/victronenergy/gui-v2/Victron/VenusOS/components/widgets/AcInputWidget.qml
++++ opt/victronenergy/gui-v2/Victron/VenusOS/components/widgets/AcInputWidget.qml
+@@ -12,6 +12,7 @@
+ 	readonly property AcInputSystemInfo inputInfo: input?.inputInfo ?? null
+ 	property AcInput input
+ 	readonly property bool inputOperational: input && input.operational
++	readonly property bool generatorInput: inputInfo && inputInfo.source === VenusOS.AcInputs_InputSource_Generator
+ 
+ 	title: !!inputInfo ? Global.acInputs.sourceToText(inputInfo.source) : ""
+ 	icon.source: !!inputInfo ? Global.acInputs.sourceIcon(inputInfo.source) : ""
+@@ -18,6 +19,7 @@
+ 	rightPadding: sideGaugeLoader.active ? Theme.geometry_overviewPage_widget_sideGauge_margins : 0
+ 	quantityLabel.sourceType: VenusOS.ElectricalQuantity_Source_AcInputOnly
+ 	quantityLabel.dataObject: inputOperational ? input : null
++	quantityLabel.visible: root.inputOperational && !root.generatorInput
+ 	quantityLabel.leftPadding: acInputDirectionIcon.visible ? (acInputDirectionIcon.width + Theme.geometry_acInputDirectionIcon_rightMargin) : 0
+ 	phaseCount: inputOperational ? input.phases.count : 0
+ 	enabled: !!inputInfo
+@@ -70,6 +72,11 @@
+ 		}
+ 	}
+ 
++	VeQuickItem {
++		id: generatorVoltage
++		uid: root.generatorInput && root.input ? root.input.serviceUid + "/Ac/L1/Voltage" : ""
++	}
++
+ 	Label {
+ 		anchors {
+ 			top: root.extraContent.top
+@@ -80,10 +87,21 @@
+ 			rightMargin: Theme.geometry_overviewPage_widget_content_horizontalMargin
+ 		}
+ 		elide: Text.ElideRight
+-		text: root.inputInfo && root.inputInfo.source === VenusOS.AcInputs_InputSource_Generator
+-				? CommonWords.stopped
+-				: CommonWords.disconnected
+-		visible: !root.inputOperational
++		text: {
++			if (!root.generatorInput) {
++				return CommonWords.disconnected
++			}
++			const statusText = Global.acInputs.gensetStatusCodeToText(root.input?.gensetStatusCode ?? -1)
++			const effectiveStatus = statusText.length
++					? statusText
++					: (generatorVoltage.valid && generatorVoltage.value >= 80
++						? CommonWords.running_status
++						: CommonWords.stopped)
++			return generatorVoltage.valid
++					? "%1 · %2 V".arg(effectiveStatus).arg(Number(generatorVoltage.value).toFixed(0))
++					: effectiveStatus
++		}
++		visible: root.generatorInput || !root.inputOperational
+ 	}
+ 
+ 	AcInputDirectionIcon {

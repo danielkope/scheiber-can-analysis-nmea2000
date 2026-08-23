@@ -37,12 +37,15 @@ The capacities and inventory are centrally defined in [`config/system_config.jso
 ## Victron Cerbo GX integration
 
 The tested bridge is documented in [`docs/CERBO_GX_INTEGRATION.md`](docs/CERBO_GX_INTEGRATION.md).
+The confirmed-versus-candidate generator, inverter, and charger fields are
+summarized in [`docs/POWER_DEVICE_METADATA_AUDIT.md`](docs/POWER_DEVICE_METADATA_AUDIT.md).
 
 It publishes:
 
 ```text
 com.victronenergy.genset.scheiber
 com.victronenergy.grid.scheiber_shore
+com.victronenergy.acsystem.scheiber_house
 com.victronenergy.inverter.scheiber_mastervolt
 com.victronenergy.switch.scheiber
 ```
@@ -54,8 +57,8 @@ The complete canonical runtime source is checked in directly as [`cerbo/bridge.p
 Current bridge:
 
 ```text
-version 5.9.0
-SHA-256 f3fecabfb42530c2fc9dc3007fbd0036092a33e4e10a57adc2242a0efd45f3bc
+version 5.10.2
+SHA-256 83b555c1ed77cf60bf38b441e3e04c088d1c6ae74089a4f99b638492782908d4
 ```
 
 ### Fresh install or update

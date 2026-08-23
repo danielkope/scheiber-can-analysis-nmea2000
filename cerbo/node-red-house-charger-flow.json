@@ -1,0 +1,196 @@
+[
+  {
+    "id": "6e306bc979a46254",
+    "type": "tab",
+    "label": "3rd Party House Charger Control",
+    "disabled": false,
+    "info": "Generator-only third-party House charger control. Relay 1 is the manual override; Relay 2 is the controlled charger output."
+  },
+  {
+    "id": "a7e1312e.5108a",
+    "type": "victron-input-battery",
+    "z": "6e306bc979a46254",
+    "service": "com.victronenergy.battery/277",
+    "path": "/Soc",
+    "serviceObj": {
+      "service": "com.victronenergy.battery/277",
+      "name": "System battery"
+    },
+    "pathObj": {
+      "path": "/Soc",
+      "type": "float",
+      "name": "State of charge (%)"
+    },
+    "initial": "",
+    "name": "House Battery SoC",
+    "onlyChanges": false,
+    "outputs": 1,
+    "x": 150,
+    "y": 120,
+    "wires": [["de52d159baa66280"]]
+  },
+  {
+    "id": "de52d159baa66280",
+    "type": "change",
+    "z": "6e306bc979a46254",
+    "name": "SoC -> soc",
+    "rules": [
+      {"t": "move", "p": "payload", "pt": "msg", "to": "soc", "tot": "msg"}
+    ],
+    "x": 390,
+    "y": 120,
+    "wires": [["95e4c21e3bf0f8a4"]]
+  },
+  {
+    "id": "735803b0058a9d5b",
+    "type": "victron-input-relay",
+    "z": "6e306bc979a46254",
+    "service": "com.victronenergy.system/0",
+    "path": "/Relay/0/State",
+    "serviceObj": {
+      "service": "com.victronenergy.system/0",
+      "name": "Venus system",
+      "communityTag": "relay"
+    },
+    "pathObj": {
+      "path": "/Relay/0/State",
+      "type": "enum",
+      "name": "Venus relay 1 state",
+      "enum": {"0": "Open", "1": "Closed"},
+      "mode": "both"
+    },
+    "name": "Charging Override (GX Relay 1)",
+    "onlyChanges": false,
+    "roundValues": "no",
+    "rateLimit": 0,
+    "outputs": 1,
+    "conditionalMode": false,
+    "outputTrue": "true",
+    "outputFalse": "false",
+    "debounce": "2000",
+    "x": 180,
+    "y": 200,
+    "wires": [["985eda33858601ea"]]
+  },
+  {
+    "id": "985eda33858601ea",
+    "type": "change",
+    "z": "6e306bc979a46254",
+    "name": "Relay 1 -> manualOverride",
+    "rules": [
+      {"t": "move", "p": "payload", "pt": "msg", "to": "manualOverride", "tot": "msg"}
+    ],
+    "x": 430,
+    "y": 200,
+    "wires": [["95e4c21e3bf0f8a4"]]
+  },
+  {
+    "id": "96b11f22fd06be6c",
+    "type": "victron-input-custom",
+    "z": "6e306bc979a46254",
+    "service": "com.victronenergy.system/0",
+    "path": "/Ac/ActiveIn/Source",
+    "serviceObj": {
+      "service": "com.victronenergy.system/0",
+      "name": "Venus system"
+    },
+    "pathObj": {
+      "path": "/Ac/ActiveIn/Source",
+      "type": "enum",
+      "name": "Active AC input source",
+      "enum": {
+        "0": "Not available",
+        "1": "Grid",
+        "2": "Generator",
+        "3": "Shore",
+        "240": "Inverting"
+      }
+    },
+    "name": "House Active Source (2 = Generator)",
+    "onlyChanges": false,
+    "roundValues": "disabled",
+    "rateLimit": 0,
+    "outputs": 1,
+    "conditionalMode": false,
+    "outputTrue": "true",
+    "outputFalse": "false",
+    "debounce": "2000",
+    "x": 180,
+    "y": 280,
+    "wires": [["d216461c39997f3a"]]
+  },
+  {
+    "id": "d216461c39997f3a",
+    "type": "change",
+    "z": "6e306bc979a46254",
+    "name": "Active source -> genSource",
+    "rules": [
+      {"t": "move", "p": "payload", "pt": "msg", "to": "genSource", "tot": "msg"}
+    ],
+    "x": 430,
+    "y": 280,
+    "wires": [["95e4c21e3bf0f8a4"]]
+  },
+  {
+    "id": "95e4c21e3bf0f8a4",
+    "type": "function",
+    "z": "6e306bc979a46254",
+    "name": "ChargerControl - Generator Interlocked",
+    "func": "// Third-party house charger control.\n// Hard interlock: charging is allowed only while Victron reports Generator\n// as the active House AC source (enum 2). Automatic and manual state are kept\n// separate so turning a manual override OFF cannot be trapped by hysteresis.\nlet autoCycleActive = Number(global.get(\"autoCycleActive\")) === 1 ? 1 : 0;\nlet soc = global.get(\"soc\");\nlet manualOverride = Number(global.get(\"manualOverride\")) === 1 ? 1 : 0;\nlet generatorApplied = Number(global.get(\"generatorApplied\")) === 1 ? 1 : 0;\n\nif (msg.soc !== undefined) {\n    soc = Number(msg.soc);\n    global.set(\"soc\", soc);\n}\nif (msg.manualOverride !== undefined) {\n    manualOverride = Number(msg.manualOverride) === 1 ? 1 : 0;\n    global.set(\"manualOverride\", manualOverride);\n}\nif (msg.genSource !== undefined) {\n    generatorApplied = Number(msg.genSource) === 2 ? 1 : 0;\n    global.set(\"generatorApplied\", generatorApplied);\n}\n\nconst validSoc = soc !== undefined && Number.isFinite(Number(soc));\nif (generatorApplied !== 1 || !validSoc || soc >= 92) {\n    autoCycleActive = 0;\n} else if (soc < 80) {\n    autoCycleActive = 1;\n}\n// Between 80% and 92%, retain only an automatic cycle that actually began\n// below 80%. A manual override does not mutate the automatic-cycle latch.\n\nconst safetyAllowsCharging = generatorApplied === 1 && validSoc && soc < 92;\nconst cycleActive = safetyAllowsCharging && (autoCycleActive === 1 || manualOverride === 1) ? 1 : 0;\n\nglobal.set(\"autoCycleActive\", autoCycleActive);\nglobal.set(\"cycleActive\", cycleActive);\nmsg.payload = cycleActive;\nmsg.cycleActive = cycleActive;\nmsg.autoCycleActive = autoCycleActive;\nmsg.soc = soc;\nmsg.manualOverride = manualOverride;\nmsg.generatorApplied = generatorApplied;\n\nnode.status({\n    fill: cycleActive ? \"green\" : (generatorApplied ? \"blue\" : \"grey\"),\n    shape: cycleActive ? \"dot\" : \"ring\",\n    text: `charger=${cycleActive ? \"ON\" : \"OFF\"}, auto=${autoCycleActive}, override=${manualOverride}, generator=${generatorApplied}, SoC=${soc}`\n});\nreturn msg;",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "global.set(\"autoCycleActive\", 0);\nglobal.set(\"cycleActive\", 0);\nglobal.set(\"manualOverride\", 0);\nglobal.set(\"generatorApplied\", 0);",
+    "finalize": "",
+    "libs": [],
+    "x": 710,
+    "y": 200,
+    "wires": [["9a7a7c1afa8c3653", "cd81790546c7ce35"]]
+  },
+  {
+    "id": "9a7a7c1afa8c3653",
+    "type": "victron-output-relay",
+    "z": "6e306bc979a46254",
+    "service": "com.victronenergy.system/0",
+    "path": "/Relay/1/State",
+    "serviceObj": {
+      "service": "com.victronenergy.system/0",
+      "name": "Venus device"
+    },
+    "pathObj": {
+      "path": "/Relay/1/State",
+      "type": "enum",
+      "name": "Venus relay 2 state",
+      "enum": {"0": "Open", "1": "Closed"},
+      "mode": "both"
+    },
+    "initial": 0,
+    "name": "3rd Party Charger On / Off (GX Relay 2)",
+    "onlyChanges": false,
+    "outputs": 0,
+    "conditionalMode": false,
+    "outputTrue": "",
+    "outputFalse": "",
+    "debounce": "",
+    "x": 1030,
+    "y": 180,
+    "wires": []
+  },
+  {
+    "id": "cd81790546c7ce35",
+    "type": "debug",
+    "z": "6e306bc979a46254",
+    "name": "Charger Control State",
+    "active": true,
+    "tosidebar": true,
+    "console": false,
+    "tostatus": true,
+    "complete": "true",
+    "targetType": "full",
+    "statusVal": "payload",
+    "statusType": "msg",
+    "x": 1010,
+    "y": 240,
+    "wires": []
+  }
+]

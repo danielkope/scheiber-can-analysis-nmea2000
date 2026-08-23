@@ -28,7 +28,7 @@
 | `0x00561008` | 2-3 | Port Engine starter voltage | `uint16` LE | x0.1 V | confirmed (60A Charger B3); published by bridge with smart alarm |
 | `0x00000B88` | 2-3 | House Panel Line Voltage (Heartbeat) | `uint16` BE | x1 V | confirmed 1 Hz continuous heartbeat; state-aware on startup |
 | `0x00000B90` | 2-3 | A/C Panel Line Voltage (Heartbeat) | `uint16` BE | x1 V | confirmed 1 Hz continuous heartbeat |
-| `0x02140898` | 0 | MasterVolt 2000W Inverter Ramp | `uint8 enum` | `03=ON/Ramp-up, 02=OFF/Ramp-down` | confirmed; published as native Inverter service |
+| `0x02140898` | 0 | Shared AC ramp transition | `uint8 enum` | `03=Ramp-up, 02=Ramp-down` | observed transition direction; not sufficient to infer MasterVolt ON/OFF state |
 | `0x02141808` | 0-7 | Multibloc V8 Relay Active Status | `bitfield` | 15 channels | confirmed; published as native Victron switch service |
 | `0x02140808` | 0-7 | Multibloc V8 Relay Mode / Key Feedback | `bitfield` | 15 channels | confirmed; bidirectional switch control |
 | six `0x060x0580` IDs | 0-1 | House battery voltage | `uint16` LE | x0.01 V | confirmed |
@@ -85,4 +85,4 @@ The bridge consumes applied source state and panel voltage only. It intentionall
 0x02440B88   generator feedback/state
 ```
 
-The only production transmit ID in bridge v5.9.0 is `0x02460B88` (generator START/STOP) and `0x02161808` / `0x02140808` (switch momentary actuation). No automatic CAN retries are sent.
+Bridge v5.10.2 transmits only the live-validated generator START/STOP and switch momentary-actuation commands. It also sends one payload-free RTR state query for each applied AC-source ID (`0x02400B88` / `0x02400B90`) when SocketCAN connects; these queries return the current panel selection and are not retried automatically. No automatic control-command retries are sent.

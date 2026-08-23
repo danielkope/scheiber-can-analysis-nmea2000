@@ -114,10 +114,10 @@ cerbo/install.sh                    transactional installer/updater
 cerbo/uninstall.sh                  disables both services
 ```
 
-The telemetry bridge is version `5.9.0`, with canonical SHA-256:
+The telemetry bridge is version `5.10.2`, with canonical SHA-256:
 
 ```text
-f3fecabfb42530c2fc9dc3007fbd0036092a33e4e10a57adc2242a0efd45f3bc
+83b555c1ed77cf60bf38b441e3e04c088d1c6ae74089a4f99b638492782908d4
 ```
 
 ## Fresh installation or update with curl
@@ -228,9 +228,15 @@ The repository includes ready-to-use Node-RED flows installed automatically when
 - **Frequent Cycling Warning**: Alerts if a bilge cycles 4 or more times within a 60-minute window.
 ### 3. AC Power & Inverter Routing Matrix (`node-red-ac-power-flow.json`)
 - Tracks the vessel's 230V AC distribution topology (House Panel vs Air Conditioning Panel).
-- Tracks MasterVolt 2000W Inverter operational state (`ON` / `OFF`) via `0x02140898` transition markers.
+- Publishes the normally-enabled MasterVolt 2000W fallback separately from whether it is currently supplying the House bus. Shared `0x02140898` ramp markers update inverter enable state only outside Shore/Generator transfers.
 - Monitors applied source selectors (Shore Power, Generator, MasterVolt Inverter, OFF) and live voltages.
 - Emits real-time state object to Node-RED debug dashboard and automation logic.
+
+### 4. Generator-Only House Charger (`node-red-house-charger-flow.json`)
+- Uses Victron's canonical `/Ac/ActiveIn/Source` and permits charging only when it equals `2` (Generator).
+- Starts an automatic cycle below 80% SoC and retains that automatic cycle to 92%.
+- Keeps manual override state separate from automatic hysteresis, so turning GX Relay 1 OFF immediately cancels a manual cycle.
+- Drives GX Relay 2 as the third-party charger output; an invalid SoC, a non-Generator source, or SoC at/above 92% forces it OFF.
 
 Read [`../docs/AC_POWER_AND_INVERTERS.md`](../docs/AC_POWER_AND_INVERTERS.md) for the complete 230V AC distribution, Scheiber transfer contactors, and inverter architecture.
 

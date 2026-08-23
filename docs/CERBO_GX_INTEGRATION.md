@@ -19,8 +19,8 @@ Canonical runtime source:
 
 ```text
 cerbo/bridge.py
-version 5.10.0
-SHA-256 2a1a74abc3949d56d1a88cff6166b22afa11720e85c8c92cd68a1bcda1f1c45e
+version 5.10.2
+SHA-256 83b555c1ed77cf60bf38b441e3e04c088d1c6ae74089a4f99b638492782908d4
 ```
 
 The bridge publishes:
@@ -28,6 +28,7 @@ The bridge publishes:
 ```text
 com.victronenergy.genset.scheiber
 com.victronenergy.grid.scheiber_shore
+com.victronenergy.acsystem.scheiber_house
 com.victronenergy.inverter.scheiber_mastervolt
 ```
 
@@ -386,7 +387,7 @@ Receive-only mappings:
 |---|---|
 | `0x02400B90` | AC panel applied source |
 | `0x02400B88` | House panel applied source |
-| `0x02140898` | MasterVolt Inverter / AC ramp transition marker (0x02 OFF, 0x03 ON) |
+| `0x02140898` | Shared AC ramp transition marker (0x02 down, 0x03 up); not an inverter enable-state signal |
 | `0x02040B90` bytes 4-5 BE | AC panel voltage |
 | `0x02040B88` bytes 4-5 BE | House panel voltage |
 
@@ -403,10 +404,23 @@ Inverter & AC D-Bus paths on `com.victronenergy.genset.scheiber`:
 - `/Scheiber/HousePanelAppliedSource` & `/Scheiber/HousePanelAppliedSourceText`
 - `/Scheiber/AcPanelAppliedSource` & `/Scheiber/AcPanelAppliedSourceText`
 - `/Scheiber/MastervoltInverterState` & `/Scheiber/MastervoltInverterStateText`
+- `/Scheiber/MastervoltSupplyingHouse` & `/Scheiber/MastervoltSupplyingHouseText`
 - `/Scheiber/HousePanelVoltage` & `/Scheiber/AcPanelVoltage`
 - `/Scheiber/HousePanelFrequencyStatus` & `/Scheiber/AcPanelFrequencyStatus`
 
 Node-RED flow `cerbo/node-red-ac-power-flow.json` provides real-time power routing matrix monitoring.
+
+The receive-only `com.victronenergy.acsystem.scheiber_house` service maps the
+House selector to the native GUI-v2 two-input model: input 1 is Shore (Victron
+type 3), input 2 is Generator (type 2), and `/Ac/ActiveIn/ActiveInput` follows
+confirmed `0x02400B88` feedback. It also publishes the active House-bus voltage.
+The guarded GUI-v2 patch replaces generic `AC input 2`/`Passthru` presentation
+with `Generator`/`Shore`, a vessel-specific `Generator feeding House bus` state,
+and the selected input's voltage. The Generator Overview card reads `/StatusCode`
+and `/Ac/L1/Voltage`, displaying values such as `Running · 230 V`.
+The separate A/C selector remains available on `/Scheiber/AcPanel*`; stock
+Overview supports one system-level selector and therefore cannot draw both
+physical transfer panels independently.
 
 ## Tank services
 

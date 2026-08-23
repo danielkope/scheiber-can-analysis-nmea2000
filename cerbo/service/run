@@ -7,6 +7,56 @@ BRIDGE="${BRIDGE:-$APP_DIR/bridge.py}"
 RESOLVER="${RESOLVER:-$APP_DIR/resolve_can_interface.py}"
 RUNTIME_CAN_FILE="${RUNTIME_CAN_FILE:-/run/scheiber-can-if}"
 
+# Venus OS v3.75 publishes ActiveIn/ServiceType for a non-VE.Bus AC system but
+# omits ActiveIn/Source. GUI-v2 then treats its stale 240 source as authoritative
+# and cannot highlight Shore or Generator. Apply an exact-context patch before
+# starting the bridge. If a future Venus release changes the target, BusyBox
+# patch refuses it and the vendor file is restored from the backup.
+systemcalc_target="/opt/victronenergy/dbus-systemcalc-py/delegates/acinput.py"
+systemcalc_patch="$APP_DIR/systemcalc-acinput-active-source.patch"
+systemcalc_backup="$APP_DIR/acinput.py.pre-scheiber"
+systemcalc_marker="Scheiber: publish the active type for non-VE.Bus AC systems."
+if [ -f "$systemcalc_target" ] && [ -f "$systemcalc_patch" ] \
+    && ! grep -Fq "$systemcalc_marker" "$systemcalc_target"; then
+    cp "$systemcalc_target" "$systemcalc_backup"
+    if (cd / && patch -N -p0 -i "$systemcalc_patch"); then
+        echo "Patched Venus systemcalc AC-system active-source publication"
+        svc -t /service/dbus-systemcalc-py 2>/dev/null || true
+    else
+        echo "WARNING: Venus systemcalc AC-source patch did not match; restoring vendor source" >&2
+        cp "$systemcalc_backup" "$systemcalc_target"
+    fi
+fi
+
+# GUI-v2's generic RS AC-system page labels a selected source as "AC input 2"
+# and hard-codes its voltage display to input 1. Apply a guarded presentation
+# patch so the selector page uses Shore/Generator labels, follows the selected
+# input's measurements, and accepts the bridge's vessel-specific state text.
+gui_patch="$APP_DIR/gui-rssystem-selector.patch"
+gui_page="/opt/victronenergy/gui-v2/Victron/VenusOS/pages/settings/devicelist/rs/PageRsSystem.qml"
+gui_active="/opt/victronenergy/gui-v2/Victron/VenusOS/components/listitems/ListActiveAcInput.qml"
+gui_io="/opt/victronenergy/gui-v2/Victron/VenusOS/components/RsSystemAcIODisplay.qml"
+gui_input_widget="/opt/victronenergy/gui-v2/Victron/VenusOS/components/widgets/AcInputWidget.qml"
+gui_marker="Scheiber selector services provide a vessel-specific routing label."
+if [ -f "$gui_patch" ] && [ -f "$gui_page" ] && [ -f "$gui_active" ] \
+    && [ -f "$gui_io" ] && [ -f "$gui_input_widget" ] \
+    && ! grep -Fq "$gui_marker" "$gui_page"; then
+    cp "$gui_page" "$APP_DIR/PageRsSystem.qml.pre-scheiber"
+    cp "$gui_active" "$APP_DIR/ListActiveAcInput.qml.pre-scheiber"
+    cp "$gui_io" "$APP_DIR/RsSystemAcIODisplay.qml.pre-scheiber"
+    cp "$gui_input_widget" "$APP_DIR/AcInputWidget.qml.pre-scheiber"
+    if (cd / && patch -N -p0 -i "$gui_patch"); then
+        echo "Patched Venus GUI-v2 AC-selector labels and active-input measurements"
+        svc -t /service/start-gui 2>/dev/null || true
+    else
+        echo "WARNING: Venus GUI-v2 selector patch did not match; restoring vendor sources" >&2
+        cp "$APP_DIR/PageRsSystem.qml.pre-scheiber" "$gui_page"
+        cp "$APP_DIR/ListActiveAcInput.qml.pre-scheiber" "$gui_active"
+        cp "$APP_DIR/RsSystemAcIODisplay.qml.pre-scheiber" "$gui_io"
+        cp "$APP_DIR/AcInputWidget.qml.pre-scheiber" "$gui_input_widget"
+    fi
+fi
+
 saved_can_if=""
 saved_bitrate=""
 saved_usb_serial=""

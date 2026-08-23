@@ -15,7 +15,7 @@ The vessel has two independent AC distribution panels / branch circuits:
 - **Victron Phoenix 375W Inverter**: Standalone inverter dedicated to continuous **Starlink** power, connected directly via VE.Direct into Venus OS.
 
 ```text
-               ┌── [ Shore Power (Grid) ] ──┐
+               ┌── [ Shore Power         ] ──┐
                ├── [ Onboard Generator   ] ──┤
                │                            ▼
                │                ┌──────────────────────┐
@@ -28,8 +28,8 @@ The vessel has two independent AC distribution panels / branch circuits:
                │                │ (Off/Shore/Gen/Inv)  │    [CAN: 0x02400B88 & 0x02040B88]
                │                └──────────────────────┘
                │                            ▲
-[MasterVolt 2000W Inverter] ────────────────┘ (Supplies House bus when ON)
-   [CAN: 0x02140898 & N2K]
+[MasterVolt 2000W Inverter] ────────────────┘ (Normally enabled fallback;
+                                                supplies House only when selected)
 
 [Victron 375W Inverter] ──────────────────────────────────► Starlink (Independent / VE.Direct)
 ```
@@ -47,14 +47,16 @@ The physical Scheiber panel outputs applied feedback when source contactors chan
 | **House Panel Applied Source** | `0x02400B88` | Byte 0 | `0x01` = OFF<br>`0x02` = SHORE<br>`0x04` = GENERATOR<br>`0x08` = INVERTER (Effective) | Current AC source contactor applied to House distribution bus |
 | **A/C Panel Applied Source** | `0x02400B90` | Byte 0 | `0x01` = OFF<br>`0x02` = SHORE<br>`0x04` = GENERATOR | Current AC source contactor applied to Air Conditioning bus |
 
-### 2.2 Inverter State & AC Transition Markers
+### 2.2 Inverter Configuration & AC Transition Markers
 
-When the MasterVolt Inverter is enabled/disabled at the panel:
+The MasterVolt is normally left enabled as the House fallback, but it has a
+physical OFF switch. House applied-source feedback determines whether it is
+actually supplying the bus. The shared transition frame is context-gated:
 
 | CAN Frame ID | Byte Offset | Value | Event & Meaning |
 |---|---|---|---|
-| `0x02140898` | Byte 0 | `0x03` | **MasterVolt Inverter ON / Ramp-Up**: Inverter starts inverting and transfers House bus to inverter power. |
-| `0x02140898` | Byte 0 | `0x02` | **MasterVolt Inverter OFF / Ramp-Down**: Inverter disconnects from House bus into standby. |
+| `0x02140898` | Byte 0 | `0x03` | Ramp-up; accepted as MasterVolt enabled only when House is not on Shore/Generator |
+| `0x02140898` | Byte 0 | `0x02` | Ramp-down; accepted as MasterVolt disabled only when House is not on Shore/Generator |
 | `0x02060B88` | Bytes 0..3 | `00 7C 7F FF` &rarr; `00 7E 7F FF` | House AC transfer contactor status confirmation. |
 
 ### 2.3 AC Voltage & Frequency Telemetry
@@ -75,14 +77,21 @@ When the MasterVolt Inverter is enabled/disabled at the panel:
 The integration exposes physical AC hardware as native Victron D-Bus device services:
 
 1. **`com.victronenergy.inverter.scheiber_mastervolt`** (MasterVolt 2000W House Inverter &bull; DeviceInstance 270):
-   * `/State`: `9` (Inverting) when active, `0` (Off) when stopped
+   * `/State`: `9` while the inverter is enabled/running, `0` when a context-valid OFF transition is observed
    * `/Mode`: `2` (ON), `4` (OFF)
-   * `/Ac/Out/L1/V`: Measured House AC line voltage (`230.0 V`)
+   * `/Ac/Out/L1/V`: House voltage only while the inverter is actually supplying the House bus; unavailable while Shore or Generator is selected
    * `/Dc/0/Voltage`: House battery supply voltage
 2. **`com.victronenergy.grid.scheiber_shore`** (Shore Power Transfer &bull; DeviceInstance 41):
    * `/Connected`: `1` when Shore is applied to either panel with 80–300V line voltage, `0` in standby
    * `/Ac/L1/Voltage`: Measured Shore AC line voltage
-3. **`com.victronenergy.inverter.ttyS7`** (Phoenix 12V 375VA &bull; Starlink Inverter &bull; DeviceInstance 279):
+3. **`com.victronenergy.acsystem.scheiber_house`** (House source selector &bull; DeviceInstance 42, receive-only):
+   * `/Ac/NumberOfAcInputs`: `2`
+   * `/Ac/In/1/Type`: `3` (Shore)
+   * `/Ac/In/2/Type`: `2` (Generator)
+   * `/Ac/ActiveIn/ActiveInput`: `0` (Shore), `1` (Generator), or `240` (neither external input)
+   * `/Ac/In/1/L1/V` and `/Ac/In/2/L1/V`: measured House-bus voltage on the active external input
+   * `/Scheiber/HousePanel*` and `/Scheiber/AcPanel*`: both selectors' receive-only source and voltage diagnostics
+4. **`com.victronenergy.inverter.ttyS7`** (Phoenix 12V 375VA &bull; Starlink Inverter &bull; DeviceInstance 279):
    * Dedicated VE.Direct inverter for Starlink connectivity
 
 ### 3.2 Scheiber Diagnostics & Power Distribution Paths
@@ -97,6 +106,8 @@ Under `com.victronenergy.genset.scheiber` on the Cerbo GX system bus:
 | `/Scheiber/AcPanelAppliedSourceText` | `string` | `"OFF"`, `"SHORE"`, `"GENERATOR"` | Human-readable A/C source |
 | `/Scheiber/MastervoltInverterState` | `int` | `0` (OFF), `1` (ON) | MasterVolt 2000W operating state |
 | `/Scheiber/MastervoltInverterStateText` | `string` | `"OFF"`, `"ON"` | MasterVolt 2000W operating text |
+| `/Scheiber/MastervoltSupplyingHouse` | `int` | `0`, `1` | Whether the House selector is actually taking inverter power |
+| `/Scheiber/MastervoltSupplyingHouseText` | `string` | `"NO"`, `"YES"` | Human-readable House-supply role |
 | `/Scheiber/HousePanelVoltage` | `float` | `230.0` V | Measured House AC voltage |
 | `/Scheiber/AcPanelVoltage` | `float` | `230.0` V | Measured A/C AC voltage |
 
@@ -108,9 +119,11 @@ In Victron GUI-v2 (`http://venus.local/gui-v2/`), the AC topology is rendered dy
 
 ![Venus OS GUI-v2 Live AC Topology](images/gui-v2-overview.png)
 
-* **Shore Power / Generator Tiles**: Displayed in Standby (`-- W`) when disconnected, and automatically switch to active line voltage when applied at the Scheiber panel.
-* **Central Inverter / Charger Node**: Reports system-wide inverting (`230V`) supplied by the House battery bank.
+* **Shore / Generator Tiles**: The House selector drives the standard Venus two-input topology. GUI-v2 labels input 1 as Shore, input 2 as Generator, highlights the selected external input, and reads its measured line voltage. The Generator card also shows the connected-genset state and voltage, for example `Running · 230 V`.
+* **MasterVolt Inverter Node**: Reports inverting only while the inverter is actually feeding the House bus. Its enabled/standby fallback state does not override an applied Shore or Generator selection.
 * **Control Cards**: Tapping Controls/Cards displays `Inverter (MasterVolt 2000W)` and `Inverter (STARLINK INV)` as dedicated standalone tiles.
+
+The stock Overview has one system-level active AC-input model, so it cannot draw the House and A/C selector panels as two independent transfer diagrams. The House selector is authoritative for Overview; the A/C selector remains visible through the diagnostic D-Bus paths and the Node-RED AC routing view.
 
 ---
 

@@ -3,7 +3,7 @@
 """
 Scheiber CAN <-> Victron connected-genset bridge
 
-Version 5.4.2
+Version 5.10.2
 
 Design rules:
   * /Start is COMMAND state owned by Victron's generator manager.
@@ -34,6 +34,9 @@ Design rules:
     are transmitted.
   * Victron AC-input configuration is NOT rewritten by this bridge. Configure
     AC input 1 = Shore power and AC input 2 = Generator in Venus OS.
+  * A receive-only com.victronenergy.acsystem service maps the House selector
+    into Venus GUI-v2 as Shore / Generator and publishes the active bus voltage.
+    The independent A/C selector remains available as a diagnostic path.
   * Generator-manager restart recovery: if dbus-generator/startstop1 disappears
     while the physical genset is starting/running, its replacement manager's
     initialization /Start=0 is suppressed. Manual ownership and any numeric
@@ -86,7 +89,13 @@ SERVICE_NAME = "com.victronenergy.genset.scheiber"
 DEVICE_INSTANCE = 40
 PRODUCT_ID = 0xFFFF
 PRODUCT_NAME = "Scheiber Generator"
-BRIDGE_VERSION = "5.9.0"
+BRIDGE_VERSION = "5.10.2"
+
+# Synthetic, receive-only AC-system service used to describe the vessel's
+# physical House source selector to Venus OS.  Venus otherwise sees the Shore
+# meter and genset as two unrelated sources and assumes Grid has priority.
+AC_SYSTEM_SERVICE_NAME = "com.victronenergy.acsystem.scheiber_house"
+AC_SYSTEM_DEVICE_INSTANCE = 42
 
 LOGFILE = "/data/scheiber-gx/bridge.log"
 STATUSFILE = "/data/scheiber-gx/status.json"
@@ -114,17 +123,30 @@ HOUSE_PANEL_APPLIED_ID = 0x02400B88
 
 # Confirmed panel telemetry and continuous 1Hz heartbeat status frames.
 # Heartbeats (0x00000B88 / 0x00000B90): bytes 2..3 uint16 BE AC line voltage.
+# Byte 0 is NOT the applied-source enum: both panels emit 0x08 continuously,
+# including the A/C panel, which has no inverter source.  Only the confirmed
+# 0x02400B88 / 0x02400B90 applied-state frames may update source selection.
 HOUSE_PANEL_STATUS_ID = 0x00000B88
 AC_PANEL_STATUS_ID = 0x00000B90
 AC_MODULE_STATUS_ID = 0x00000898
 AC_PANEL_TELEMETRY_ID = 0x02040B90
 HOUSE_PANEL_TELEMETRY_ID = 0x02040B88
 
-# Mastervolt Inverter / AC ramp transition marker (0x02140898)
-# byte 0: 0x02 = OFF / Ramp-Down, 0x03 = ON / Ramp-Up
+# Shared AC ramp transition marker (0x02140898).
+# byte 0: 0x02 = Ramp-Down, 0x03 = Ramp-Up. External-source transfers also
+# emit it, so it is accepted as Mastervolt enable evidence only when the House
+# is not on Shore or Generator.
 AC_RAMP_MARKER_ID = 0x02140898
 AC_RAMP_DOWN = 0x02
 AC_RAMP_UP = 0x03
+
+# Installation default supplied by the vessel owner: the Mastervolt inverter
+# is normally left enabled as a fallback, but it has a physical OFF switch.
+# Ramp markers are accepted as enable/disable evidence only while the House is
+# not on Shore or Generator, because external-source transfers emit the same
+# markers. House applied-source feedback independently determines whether the
+# inverter is actually feeding the House bus.
+MASTERVOLT_DEFAULT_ENABLED = True
 
 SOURCE_OFF = 0x01
 SOURCE_SHORE = 0x02
@@ -267,6 +289,7 @@ MANAGER_RECOVERY_SECONDS = 30.0
 
 # Linux SocketCAN constants
 CAN_EFF_FLAG = 0x80000000
+CAN_RTR_FLAG = 0x40000000
 CAN_EFF_MASK = 0x1FFFFFFF
 SOL_CAN_RAW = getattr(socket, "SOL_CAN_RAW", 101)
 CAN_RAW_FILTER = getattr(socket, "CAN_RAW_FILTER", 1)
@@ -389,7 +412,7 @@ class Bridge:
         # Scheiber source-selection and panel telemetry.
         self.ac_panel_applied_source = None
         self.house_panel_applied_source = None
-        self.mastervolt_inverter_state = 0
+        self.mastervolt_inverter_state = 1 if MASTERVOLT_DEFAULT_ENABLED else 0
         self.last_ac_panel_voltage = None
         self.last_house_panel_voltage = None
         self.last_ac_panel_freq_status = None
@@ -428,6 +451,12 @@ class Bridge:
         self.shore_service = None
         self.shore_bus = None
 
+        # Native Victron AC-system topology for the receive-only House source
+        # selector.  This is deliberately separate from the two physical
+        # source meters and exposes no control paths.
+        self.acsystem_service = None
+        self.acsystem_bus = None
+
         # Native Victron Inverter service for MasterVolt 2000W.
         self.mastervolt_service = None
         self.mastervolt_bus = None
@@ -454,6 +483,7 @@ class Bridge:
 
         self.setup_dbus()
         self.setup_grid_service()
+        self.setup_acsystem_service()
         self.setup_mastervolt_inverter_service()
         self.setup_battery_services()
         self.setup_tank_services()
@@ -678,8 +708,16 @@ class Bridge:
         self.service.add_path("/Scheiber/AcPanelAppliedSourceText", None)
         self.service.add_path("/Scheiber/HousePanelAppliedSource", None)
         self.service.add_path("/Scheiber/HousePanelAppliedSourceText", None)
-        self.service.add_path("/Scheiber/MastervoltInverterState", 0)
-        self.service.add_path("/Scheiber/MastervoltInverterStateText", "OFF")
+        self.service.add_path(
+            "/Scheiber/MastervoltInverterState",
+            1 if MASTERVOLT_DEFAULT_ENABLED else 0,
+        )
+        self.service.add_path(
+            "/Scheiber/MastervoltInverterStateText",
+            "ON" if MASTERVOLT_DEFAULT_ENABLED else "OFF",
+        )
+        self.service.add_path("/Scheiber/MastervoltSupplyingHouse", 0)
+        self.service.add_path("/Scheiber/MastervoltSupplyingHouseText", "NO")
         self.service.add_path("/Scheiber/AcPanelVoltage", None)
         self.service.add_path("/Scheiber/HousePanelVoltage", None)
         self.service.add_path("/Scheiber/AcPanelFrequencyStatus", None)
@@ -710,6 +748,9 @@ class Bridge:
             connected=0,
         )
         svc.add_path("/CustomName", "Shore Power")
+        # GUI-v2 reads /NrOfPhases for grid/genset meter services.  Keep the
+        # newer /Ac/NumberOfPhases path as well for other consumers.
+        svc.add_path("/NrOfPhases", 1)
         svc.add_path("/Ac/NumberOfPhases", 1)
         svc.add_path(
             "/Ac/L1/Voltage",
@@ -737,6 +778,73 @@ class Bridge:
         svc.register()
         self.shore_service = svc
         self.log("Registered {}".format(service_name))
+
+    def setup_acsystem_service(self):
+        """Describe the receive-only House source selector to Venus OS.
+
+        Venus AC-system input types use 3 for Shore and 2 for Generator.  The
+        physical Scheiber applied-state feedback selects input 0 or 1.  No
+        writable paths are exposed: this service reports topology and
+        measurements only and cannot operate either selector panel.
+        """
+        self.acsystem_bus = dbus.Bus.get_system(private=True)
+        svc = VeDbusService(
+            AC_SYSTEM_SERVICE_NAME,
+            bus=self.acsystem_bus,
+            register=False,
+        )
+        svc.add_mandatory_paths(
+            processname=os.path.abspath(__file__),
+            processversion=BRIDGE_VERSION,
+            connection="Scheiber CAN on {} (receive-only)".format(CAN_IF),
+            deviceinstance=AC_SYSTEM_DEVICE_INSTANCE,
+            productid=PRODUCT_ID,
+            productname="Scheiber House AC Selector",
+            firmwareversion=BRIDGE_VERSION,
+            hardwareversion=None,
+            connected=0,
+        )
+        svc.add_path("/CustomName", "House AC Source Selector")
+        svc.add_path("/Serial", "scheiber-house-selector-{}".format(CAN_IF))
+        svc.add_path("/Ac/NumberOfAcInputs", 2)
+        svc.add_path("/Ac/NumberOfPhases", 1)
+        svc.add_path("/State", 0)
+        svc.add_path("/Ac/In/1/Type", 3)  # Shore
+        svc.add_path("/Ac/In/2/Type", 2)  # Generator
+        svc.add_path("/Ac/ActiveIn/ActiveInput", 0xF0)
+
+        for input_number in (1, 2):
+            prefix = "/Ac/In/{}/L1".format(input_number)
+            svc.add_path(
+                prefix + "/V",
+                None,
+                gettextcallback=lambda p, v: (
+                    "---" if v is None else "{:.0f} V".format(float(v))
+                ),
+            )
+            svc.add_path(prefix + "/I", None)
+            svc.add_path(prefix + "/P", None)
+            svc.add_path(prefix + "/F", None)
+
+        svc.add_path(
+            "/Ac/Out/L1/V",
+            None,
+            gettextcallback=lambda p, v: (
+                "---" if v is None else "{:.0f} V".format(float(v))
+            ),
+        )
+        svc.add_path("/Ac/Out/L1/I", None)
+        svc.add_path("/Ac/Out/L1/P", None)
+        svc.add_path("/Scheiber/HousePanelAppliedSource", None)
+        svc.add_path("/Scheiber/HousePanelAppliedSourceText", None)
+        svc.add_path("/Scheiber/SelectorStateText", "House source unknown")
+        svc.add_path("/Scheiber/AcPanelAppliedSource", None)
+        svc.add_path("/Scheiber/AcPanelAppliedSourceText", None)
+        svc.add_path("/Scheiber/HousePanelVoltage", None)
+        svc.add_path("/Scheiber/AcPanelVoltage", None)
+        svc.register()
+        self.acsystem_service = svc
+        self.log("Registered {} (receive-only)".format(AC_SYSTEM_SERVICE_NAME))
 
     def setup_mastervolt_inverter_service(self):
         """Create native Victron inverter telemetry service for MasterVolt 2000W."""
@@ -1053,6 +1161,13 @@ class Bridge:
             svc["/Connected"] = value
         if value == 0 and self.shore_service:
             self.shore_service["/Connected"] = 0
+        if self.acsystem_service:
+            self.acsystem_service["/Connected"] = value
+            if value == 0:
+                self.acsystem_service["/Ac/ActiveIn/ActiveInput"] = 0xF0
+                self.acsystem_service["/Ac/In/1/L1/V"] = None
+                self.acsystem_service["/Ac/In/2/L1/V"] = None
+                self.acsystem_service["/Ac/Out/L1/V"] = None
 
     def update_battery_service(
         self,
@@ -1155,8 +1270,12 @@ class Bridge:
             self.service["/StarterVoltageAlarm"] = current_state
             self.service["/Alarms/StarterVoltage"] = current_state
 
-    def update_ac_sources(self):
-        """Update applied AC source telemetry and Mastervolt inverter state."""
+    def effective_house_source(self):
+        """Return the source actually feeding the House bus.
+
+        The Mastervolt is normally enabled as a fallback.  Its enabled state
+        must not override explicit SHORE or GENERATOR applied-state feedback.
+        """
         now = time.monotonic()
         has_voltage = (
             self.last_house_panel_voltage is not None
@@ -1164,10 +1283,22 @@ class Bridge:
             and now - self.house_panel_last_update <= FAST_TELEMETRY_STALE_SECONDS
             and 80.0 <= float(self.last_house_panel_voltage) <= 300.0
         )
-        is_inverting = (
-            self.mastervolt_inverter_state == 1
-            or (has_voltage and self.house_panel_applied_source in (SOURCE_OFF, None, 0x01))
-        )
+
+        if self.house_panel_applied_source in (
+            SOURCE_SHORE,
+            SOURCE_GENERATOR,
+            SOURCE_INVERTER,
+        ):
+            return self.house_panel_applied_source
+        if self.mastervolt_inverter_state == 1 and has_voltage:
+            return SOURCE_INVERTER
+        return self.house_panel_applied_source
+
+    def update_ac_sources(self):
+        """Update applied AC source telemetry and Mastervolt inverter state."""
+        house_source_effective = self.effective_house_source()
+        is_enabled = self.mastervolt_inverter_state == 1
+        is_supplying_house = house_source_effective == SOURCE_INVERTER
 
         ac_name = {
             SOURCE_OFF: "OFF",
@@ -1178,33 +1309,110 @@ class Bridge:
             "UNKNOWN" if self.ac_panel_applied_source is not None else None,
         )
 
-        if (
-            is_inverting
-            and self.house_panel_applied_source in (SOURCE_OFF, None, 0x01)
-        ):
-            house_source_effective = SOURCE_INVERTER
-            house_name = "INVERTER"
-        else:
-            house_source_effective = self.house_panel_applied_source
-            house_name = {
-                SOURCE_OFF: "OFF",
-                SOURCE_SHORE: "SHORE",
-                SOURCE_GENERATOR: "GENERATOR",
-                SOURCE_INVERTER: "INVERTER",
-            }.get(
-                self.house_panel_applied_source,
-                "UNKNOWN" if self.house_panel_applied_source is not None else None,
-            )
+        house_name = {
+            SOURCE_OFF: "OFF",
+            SOURCE_SHORE: "SHORE",
+            SOURCE_GENERATOR: "GENERATOR",
+            SOURCE_INVERTER: "INVERTER",
+        }.get(
+            house_source_effective,
+            "UNKNOWN" if house_source_effective is not None else None,
+        )
 
         if self.service:
             self.service["/Scheiber/AcPanelAppliedSource"] = self.ac_panel_applied_source
             self.service["/Scheiber/AcPanelAppliedSourceText"] = ac_name
             self.service["/Scheiber/HousePanelAppliedSource"] = house_source_effective
             self.service["/Scheiber/HousePanelAppliedSourceText"] = house_name
-            self.service["/Scheiber/MastervoltInverterState"] = 1 if is_inverting else 0
+            self.service["/Scheiber/MastervoltInverterState"] = 1 if is_enabled else 0
             self.service["/Scheiber/MastervoltInverterStateText"] = (
-                "ON" if is_inverting else "OFF"
+                "ON" if is_enabled else "OFF"
             )
+            self.service["/Scheiber/MastervoltSupplyingHouse"] = (
+                1 if is_supplying_house else 0
+            )
+            self.service["/Scheiber/MastervoltSupplyingHouseText"] = (
+                "YES" if is_supplying_house else "NO"
+            )
+
+        self.update_acsystem_publication()
+
+    def update_acsystem_publication(self):
+        """Publish House selector topology and measurements for GUI-v2."""
+        if not self.acsystem_service:
+            return
+
+        now = time.monotonic()
+        house_voltage = None
+        if (
+            self.last_house_panel_voltage is not None
+            and self.house_panel_last_update is not None
+            and now - self.house_panel_last_update <= FAST_TELEMETRY_STALE_SECONDS
+            and 80.0 <= float(self.last_house_panel_voltage) <= 300.0
+        ):
+            house_voltage = float(self.last_house_panel_voltage)
+
+        ac_voltage = None
+        if (
+            self.last_ac_panel_voltage is not None
+            and self.ac_panel_last_update is not None
+            and now - self.ac_panel_last_update <= FAST_TELEMETRY_STALE_SECONDS
+            and 80.0 <= float(self.last_ac_panel_voltage) <= 300.0
+        ):
+            ac_voltage = float(self.last_ac_panel_voltage)
+
+        house_source = self.effective_house_source()
+        house_name = {
+            SOURCE_OFF: "OFF",
+            SOURCE_SHORE: "SHORE",
+            SOURCE_GENERATOR: "GENERATOR",
+            SOURCE_INVERTER: "INVERTER",
+        }.get(house_source, "UNKNOWN" if house_source is not None else None)
+        ac_name = {
+            SOURCE_OFF: "OFF",
+            SOURCE_SHORE: "SHORE",
+            SOURCE_GENERATOR: "GENERATOR",
+        }.get(
+            self.ac_panel_applied_source,
+            "UNKNOWN" if self.ac_panel_applied_source is not None else None,
+        )
+
+        connected = int(self.acsystem_service["/Connected"] or 0) == 1
+        active_input = 0xF0
+        if connected and house_source == SOURCE_SHORE:
+            active_input = 0
+        elif connected and house_source == SOURCE_GENERATOR:
+            active_input = 1
+
+        self.acsystem_service["/Ac/ActiveIn/ActiveInput"] = active_input
+        self.acsystem_service["/State"] = (
+            8
+            if active_input in (0, 1) and house_voltage is not None
+            else 9
+            if house_source == SOURCE_INVERTER and house_voltage is not None
+            else 0
+        )
+        self.acsystem_service["/Ac/In/1/L1/V"] = (
+            house_voltage if active_input == 0 else None
+        )
+        self.acsystem_service["/Ac/In/2/L1/V"] = (
+            house_voltage if active_input == 1 else None
+        )
+        self.acsystem_service["/Ac/Out/L1/V"] = house_voltage
+        self.acsystem_service["/Scheiber/HousePanelAppliedSource"] = house_source
+        self.acsystem_service["/Scheiber/HousePanelAppliedSourceText"] = house_name
+        self.acsystem_service["/Scheiber/SelectorStateText"] = {
+            SOURCE_SHORE: "Shore feeding House bus",
+            SOURCE_GENERATOR: "Generator feeding House bus",
+            SOURCE_INVERTER: "MasterVolt inverter feeding House bus",
+            SOURCE_OFF: "House bus off",
+        }.get(house_source, "House source unknown")
+        self.acsystem_service["/Scheiber/AcPanelAppliedSource"] = (
+            self.ac_panel_applied_source
+        )
+        self.acsystem_service["/Scheiber/AcPanelAppliedSourceText"] = ac_name
+        self.acsystem_service["/Scheiber/HousePanelVoltage"] = house_voltage
+        self.acsystem_service["/Scheiber/AcPanelVoltage"] = ac_voltage
 
     def update_genset_ac_voltage_publication(self):
         """Publish generator voltage only when the source evidence fits."""
@@ -1220,17 +1428,9 @@ class Bridge:
             self.service["/Ac/L1/Voltage"] = None
             return
 
-        # Preferred: panel voltage explicitly applied to GENERATOR.
-        if (
-            self.ac_panel_applied_source == SOURCE_GENERATOR
-            and self.last_ac_panel_voltage is not None
-            and self.ac_panel_last_update is not None
-            and now - self.ac_panel_last_update <= FAST_TELEMETRY_STALE_SECONDS
-            and 80.0 <= float(self.last_ac_panel_voltage) <= 300.0
-        ):
-            self.service["/Ac/L1/Voltage"] = float(self.last_ac_panel_voltage)
-            return
-
+        # Preferred: the House-bus voltage, because the House selector is the
+        # system Overview's authoritative input.  The independent A/C panel can
+        # legitimately report a different voltage and must not replace it.
         if (
             self.house_panel_applied_source == SOURCE_GENERATOR
             and self.last_house_panel_voltage is not None
@@ -1239,6 +1439,16 @@ class Bridge:
             and 80.0 <= float(self.last_house_panel_voltage) <= 300.0
         ):
             self.service["/Ac/L1/Voltage"] = float(self.last_house_panel_voltage)
+            return
+
+        if (
+            self.ac_panel_applied_source == SOURCE_GENERATOR
+            and self.last_ac_panel_voltage is not None
+            and self.ac_panel_last_update is not None
+            and now - self.ac_panel_last_update <= FAST_TELEMETRY_STALE_SECONDS
+            and 80.0 <= float(self.last_ac_panel_voltage) <= 300.0
+        ):
+            self.service["/Ac/L1/Voltage"] = float(self.last_ac_panel_voltage)
             return
 
         # Restart fallback: shared AC module is accepted only after RUNNING is
@@ -1309,14 +1519,13 @@ class Bridge:
             and now - self.house_panel_last_update <= FAST_TELEMETRY_STALE_SECONDS
             and 80.0 <= float(self.last_house_panel_voltage) <= 300.0
         )
-        not_grid_or_gen = self.house_panel_applied_source in (SOURCE_OFF, None, 0x01)
+        is_enabled = self.mastervolt_inverter_state == 1
+        is_supplying_house = self.effective_house_source() == SOURCE_INVERTER
 
-        is_inverting = (self.mastervolt_inverter_state == 1) or (has_voltage and not_grid_or_gen)
+        self.mastervolt_service["/State"] = 9 if is_enabled else 0
+        self.mastervolt_service["/Mode"] = 2 if is_enabled else 4
 
-        self.mastervolt_service["/State"] = 9 if is_inverting else 0
-        self.mastervolt_service["/Mode"] = 2 if is_inverting else 4
-
-        if is_inverting and has_voltage:
+        if is_supplying_house and has_voltage:
             self.mastervolt_service["/Ac/Out/L1/V"] = float(self.last_house_panel_voltage)
         else:
             self.mastervolt_service["/Ac/Out/L1/V"] = None
@@ -1895,6 +2104,7 @@ class Bridge:
                 "AC-source feedback, panel voltages, 6 house banks, experimental "
                 "Engine Battery A/B, fresh water and 2 diesel tanks"
             )
+            self.request_applied_source_state()
             self.write_status()
             return False
 
@@ -1909,6 +2119,41 @@ class Bridge:
             self.schedule_can_retry()
             self.write_status()
             return False
+
+    def request_applied_source_state(self):
+        """Query both panels once for their current applied source.
+
+        These are remote-transmission requests for the receive-only applied
+        state IDs.  They contain no source-selection payload and are not
+        retried automatically.  Both installed panels were live-verified to
+        answer with their current 0x01/0x02/0x04 applied-source enum.
+        """
+        if self.can is None:
+            return
+
+        for can_id, label in (
+            (HOUSE_PANEL_APPLIED_ID, "House"),
+            (AC_PANEL_APPLIED_ID, "A/C"),
+        ):
+            try:
+                frame = struct.pack(
+                    "=IB3x8s",
+                    can_id | CAN_EFF_FLAG | CAN_RTR_FLAG,
+                    0,
+                    b"",
+                )
+                self.can.send(frame)
+                self.log(
+                    "TX RTR applied-source state query: {} panel {:08X}".format(
+                        label, can_id
+                    )
+                )
+            except OSError as e:
+                self.log(
+                    "Applied-source state query failed for {} panel: {}".format(
+                        label, e
+                    )
+                )
 
     def schedule_can_retry(self):
         if self.can_retry_id is None:
@@ -2305,16 +2550,32 @@ class Bridge:
             return
 
         # --------------------------------------------------------------
-        # Mastervolt Inverter / AC ramp transition marker (0x02140898)
+        # Shared AC ramp transition marker (0x02140898)
         # --------------------------------------------------------------
         if can_id == AC_RAMP_MARKER_ID and len(data) >= 1:
             marker = int(data[0])
+            external_source_selected = self.house_panel_applied_source in (
+                SOURCE_SHORE,
+                SOURCE_GENERATOR,
+            )
             if marker == AC_RAMP_UP:  # 0x03
-                self.mastervolt_inverter_state = 1
-                self.log("RX Mastervolt Inverter state: ON / INVERTING (0x03)")
+                if external_source_selected:
+                    self.log(
+                        "RX shared AC transition: RAMP-UP (0x03); "
+                        "Mastervolt enable state unchanged while external source is selected"
+                    )
+                else:
+                    self.mastervolt_inverter_state = 1
+                    self.log("RX Mastervolt-context ramp-up: inverter enabled")
             elif marker == AC_RAMP_DOWN:  # 0x02
-                self.mastervolt_inverter_state = 0
-                self.log("RX Mastervolt Inverter state: OFF / STANDBY (0x02)")
+                if external_source_selected:
+                    self.log(
+                        "RX shared AC transition: RAMP-DOWN (0x02); "
+                        "Mastervolt enable state unchanged while external source is selected"
+                    )
+                else:
+                    self.mastervolt_inverter_state = 0
+                    self.log("RX Mastervolt-context ramp-down: inverter disabled")
             else:
                 self.log("RX AC ramp transition marker: 0x{:02X}".format(marker))
 
@@ -2351,6 +2612,7 @@ class Bridge:
             self.update_genset_ac_voltage_publication()
             self.update_shore_power_publication()
             self.update_mastervolt_inverter_publication()
+            self.update_acsystem_publication()
             return
 
         # --------------------------------------------------------------
@@ -2358,23 +2620,16 @@ class Bridge:
         # --------------------------------------------------------------
         if can_id in (HOUSE_PANEL_STATUS_ID, AC_PANEL_STATUS_ID) and len(data) >= 4:
             voltage = float((data[2] << 8) | data[3])
-            source_raw = int(data[0]) if len(data) >= 1 else None
             now = time.monotonic()
 
             if can_id == HOUSE_PANEL_STATUS_ID:
                 self.last_house_panel_voltage = voltage
                 self.house_panel_last_update = now
-                if source_raw in (SOURCE_OFF, SOURCE_SHORE, SOURCE_GENERATOR, SOURCE_INVERTER):
-                    if source_raw == SOURCE_INVERTER:
-                        self.mastervolt_inverter_state = 1
-                    self.house_panel_applied_source = source_raw
                 if self.service:
                     self.service["/Scheiber/HousePanelVoltage"] = voltage
             else:
                 self.last_ac_panel_voltage = voltage
                 self.ac_panel_last_update = now
-                if source_raw in (SOURCE_OFF, SOURCE_SHORE, SOURCE_GENERATOR):
-                    self.ac_panel_applied_source = source_raw
                 if self.service:
                     self.service["/Scheiber/AcPanelVoltage"] = voltage
 
@@ -2740,6 +2995,7 @@ class Bridge:
         self.update_genset_ac_voltage_publication()
         self.update_shore_power_publication()
         self.update_mastervolt_inverter_publication()
+        self.update_acsystem_publication()
 
         # Periodic starter-battery smart low-voltage alarm evaluation
         for k in ("generator", "engine_port", "engine_starboard"):
