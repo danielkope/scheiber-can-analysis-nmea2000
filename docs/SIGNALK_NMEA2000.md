@@ -334,9 +334,9 @@ During engineering and testing, five critical root causes were identified and re
 
 #### 5. The 2026-08-23 transient `can1` outage
 * **Observed state**: `can1` remained administratively `UP`, but entered `ERROR-PASSIVE` with transmit error counter 128, receive error counter 0, and no completed frames. The `scheiber-n2k` service remained running and logged `OSError: [Errno 105] No buffer space available` as unacknowledged transmissions filled the kernel queue.
-* **What this proves**: the Cerbo CAN controller was trying to transmit, but no other physical NMEA 2000 node was acknowledging frames. The controller never reached `BUS-OFF`; there was no Cerbo reboot, CAN-interface removal, USB disconnect, `vecan-dbus` crash, or service restart at recovery.
-* **Recovery**: send failures continued through `2026-08-23 11:01:00 UTC`, then stopped without a software action. `can1` returned to normal `ERROR-ACTIVE` with TX/RX error counters `0/0`, and live traffic resumed. This strongly indicates that a powered/connected physical peer or backbone returned at that moment.
-* **Causal limit**: SocketCAN records the missing acknowledgement but cannot distinguish whether the external cause was backbone power being switched off, a temporarily disconnected cable/drop, or loss of termination/transceiver power. The logs contain no evidence tying the event to charger switching or a voltage spike.
+* **Confirmed cause**: the chartplotter and all other NMEA 2000 devices were powered off, leaving the Cerbo as the only active physical node. A CAN controller cannot acknowledge its own frame; other software processes using the same Cerbo controller do not count as another acknowledging node. The controller never reached `BUS-OFF`; there was no Cerbo reboot, CAN-interface removal, `vecan-dbus` crash, or service restart at recovery.
+* **Recovery**: send failures continued through `2026-08-23 11:01:00 UTC`, then stopped when another NMEA device was powered. `can1` returned automatically to normal `ERROR-ACTIVE` with TX/RX error counters `0/0`, and live traffic resumed.
+* **Operational meaning**: this state is expected whenever the vessel intentionally powers down every NMEA peer while leaving the Cerbo on. It does not indicate a charger voltage spike or a fault on the separate USB `gs_usb` Scheiber interface.
 
 ---
 

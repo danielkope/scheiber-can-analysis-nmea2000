@@ -127,7 +127,7 @@ The custom `scheiber-n2k` gateway deliberately excludes PGN 127505. Its former e
 
 B&G Zeus3 published specifications include PGN 127505 as a receive PGN, so the standard on-bus representation is compatible with the plotter. See `docs/SIGNALK_NMEA2000.md` for display/source setup guidance and troubleshooting.
 
-On 2026-08-23 the NMEA interface `can1` temporarily entered `ERROR-PASSIVE`: the Cerbo was transmitting but received no CAN acknowledgements. It never went bus-off and recovered without a software restart when another physical NMEA node/backbone returned at about 11:01 UTC. The logs cannot distinguish backbone power loss from a cable/termination/transceiver-power interruption, and contain no evidence of a charger-induced voltage spike. The proprietary Scheiber interface is separate; `/run/scheiber-can-if` records its auto-resolved name.
+On 2026-08-23 the NMEA interface `can1` temporarily entered `ERROR-PASSIVE`: the chartplotter and all other NMEA 2000 devices had intentionally been powered off, leaving the Cerbo as the only active physical CAN node. A CAN controller cannot acknowledge its own transmission, so the Cerbo accumulated ACK errors until another NMEA node was powered again at about 11:01 UTC. It never went bus-off and recovered without a software restart. This is an expected consequence of the vessel's NMEA power topology, not evidence of a charger-induced voltage spike. The proprietary Scheiber interface is separate; `/run/scheiber-can-if` records its auto-resolved name.
 
 ### House batteries
 
