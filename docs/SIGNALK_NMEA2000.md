@@ -337,6 +337,7 @@ During engineering and testing, five critical root causes were identified and re
 * **Confirmed cause**: the chartplotter and all other NMEA 2000 devices were powered off, leaving the Cerbo as the only active physical node. A CAN controller cannot acknowledge its own frame; other software processes using the same Cerbo controller do not count as another acknowledging node. The controller never reached `BUS-OFF`; there was no Cerbo reboot, CAN-interface removal, `vecan-dbus` crash, or service restart at recovery.
 * **Recovery**: send failures continued through `2026-08-23 11:01:00 UTC`, then stopped when another NMEA device was powered. `can1` returned automatically to normal `ERROR-ACTIVE` with TX/RX error counters `0/0`, and live traffic resumed.
 * **Operational meaning**: this state is expected whenever the vessel intentionally powers down every NMEA peer while leaving the Cerbo on. It does not indicate a charger voltage spike or a fault on the separate USB `gs_usb` Scheiber interface.
+* **Custom-gateway behavior**: `scheiber-n2k` subscribes to SocketCAN controller error frames. It pauses its PGN 127508 starter-battery and PGN 127501 switch-bank transmissions on error-passive or `ENOBUFS`, rate-limits the diagnostic, and resumes only after a valid received CAN frame or controller-active notification proves the network has returned. Native Venus traffic is independent and may still leave `can1` error-passive while every physical peer is off.
 
 ---
 

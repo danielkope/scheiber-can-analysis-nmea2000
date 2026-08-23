@@ -17,6 +17,7 @@ import sys
 import time
 import socket
 import struct
+import errno
 
 N2K_IF = os.environ.get("N2K_IF", "can1")
 PREFERRED_ADDR = 105
@@ -37,6 +38,18 @@ BATTERY_PGN_DEFS = [
 
 SWITCH_SERVICE = "com.victronenergy.switch.scheiber"
 NUM_SWITCH_CHANNELS = 15
+
+# Linux SocketCAN error-frame definitions from <linux/can/error.h>.
+CAN_ERR_FLAG = 0x20000000
+CAN_ERR_MASK = 0x1FFFFFFF
+CAN_ERR_CRTL = 0x00000004
+CAN_ERR_BUSOFF = 0x00000040
+CAN_ERR_RESTARTED = 0x00000100
+CAN_ERR_CRTL_RX_PASSIVE = 0x10
+CAN_ERR_CRTL_TX_PASSIVE = 0x20
+CAN_ERR_CRTL_ACTIVE = 0x40
+CAN_RAW_ERR_FILTER = getattr(socket, "CAN_RAW_ERR_FILTER", 2)
+ENOBUFS_LOG_INTERVAL = 60.0
 
 
 def build_name_u64(uniq_id, mfg_code, dev_inst, dev_func, dev_class, sys_inst, ind_grp):
@@ -174,6 +187,11 @@ class Nmea2000Bridge:
         self.last_switch_pub = 0.0
         self.seq_id = 0
         self.fast_seq = 0
+        self.tx_paused = False
+        self.tx_paused_since = None
+        self.tx_pause_reason = None
+        self.tx_skipped = 0
+        self.last_enobufs_log = float("-inf")
         
         self.init_socket()
         self.claim_address(dest=0xFF, verbose=True)
@@ -188,19 +206,89 @@ class Nmea2000Bridge:
         try:
             self.sock.setsockopt(socket.SOL_CAN_RAW, socket.CAN_RAW_LOOPBACK, 1)
             self.sock.setsockopt(socket.SOL_CAN_RAW, socket.CAN_RAW_RECV_OWN_MSGS, 0)
+            error_mask = CAN_ERR_CRTL | CAN_ERR_BUSOFF | CAN_ERR_RESTARTED
+            self.sock.setsockopt(
+                socket.SOL_CAN_RAW,
+                CAN_RAW_ERR_FILTER,
+                struct.pack("=I", error_mask),
+            )
         except Exception:
             pass
         self.sock.bind((self.iface,))
         self.sock.setblocking(False)
 
     def send_can_frame(self, can_id, payload):
+        if self.tx_paused:
+            self.tx_skipped += 1
+            return False
+
         can_id |= 0x80000000  # CAN_EFF_FLAG
         dlc = len(payload)
         frame = struct.pack("=IB3x8s", can_id, dlc, payload.ljust(8, b'\xFF'))
         try:
             self.sock.send(frame)
+            return True
+        except OSError as e:
+            if e.errno == errno.ENOBUFS:
+                self.pause_transmission("SocketCAN ENOBUFS")
+                return False
+            print(f"[N2K Bridge] Error sending CAN frame 0x{can_id:08X}: {e}", flush=True)
+            return False
         except Exception as e:
             print(f"[N2K Bridge] Error sending CAN frame 0x{can_id:08X}: {e}", flush=True)
+            return False
+
+    def pause_transmission(self, reason):
+        """Pause custom TX until SocketCAN reports or delivers healthy traffic."""
+        now = time.monotonic()
+        newly_paused = not self.tx_paused
+        if newly_paused:
+            self.tx_paused = True
+            self.tx_paused_since = now
+            self.tx_pause_reason = reason
+            self.tx_skipped = 0
+
+        if reason == "SocketCAN ENOBUFS":
+            if now - self.last_enobufs_log < ENOBUFS_LOG_INTERVAL:
+                return
+            self.last_enobufs_log = now
+
+        if newly_paused or reason == "SocketCAN ENOBUFS":
+            print(
+                f"[N2K Bridge] Pausing NMEA 2000 TX on {self.iface}: {reason}; "
+                "waiting for healthy CAN traffic",
+                flush=True,
+            )
+
+    def resume_transmission(self, trigger):
+        """Resume after a controller-active event or a successfully received frame."""
+        if not self.tx_paused:
+            return
+        now = time.monotonic()
+        paused_for = now - self.tx_paused_since if self.tx_paused_since is not None else 0.0
+        print(
+            f"[N2K Bridge] Resuming NMEA 2000 TX on {self.iface}: {trigger}; "
+            f"paused {paused_for:.1f}s, skipped {self.tx_skipped} frame(s)",
+            flush=True,
+        )
+        self.tx_paused = False
+        self.tx_paused_since = None
+        self.tx_pause_reason = None
+        self.tx_skipped = 0
+
+    def handle_can_error(self, raw_can_id, payload):
+        """Apply TX gating from Linux SocketCAN controller error frames."""
+        error_classes = raw_can_id & CAN_ERR_MASK
+        if error_classes & CAN_ERR_BUSOFF:
+            self.pause_transmission("CAN controller bus-off")
+            return
+
+        if error_classes & CAN_ERR_CRTL and len(payload) >= 2:
+            controller_state = payload[1]
+            if controller_state & (CAN_ERR_CRTL_RX_PASSIVE | CAN_ERR_CRTL_TX_PASSIVE):
+                self.pause_transmission("CAN controller error-passive")
+            elif controller_state & CAN_ERR_CRTL_ACTIVE:
+                self.resume_transmission("CAN controller returned error-active")
 
     def send_fast_packet(self, pgn, payload_bytes, priority=6, dest=0xFF):
         """Transmit Fast-Packet NMEA 2000 multi-frame PGN."""
@@ -319,8 +407,16 @@ class Nmea2000Bridge:
             data, _ = self.sock.recvfrom(64)
             if len(data) < 16:
                 return True
-            can_id, dlc, payload = struct.unpack("=IB3x8s", data[:16])
-            can_id &= 0x1FFFFFFF
+            raw_can_id, dlc, payload = struct.unpack("=IB3x8s", data[:16])
+            if raw_can_id & CAN_ERR_FLAG:
+                self.handle_can_error(raw_can_id, payload[:dlc])
+                return True
+
+            # Own-message reception is disabled. A valid received frame proves
+            # that the physical NMEA network is available again.
+            self.resume_transmission("valid CAN traffic received")
+
+            can_id = raw_can_id & 0x1FFFFFFF
             pf = (can_id >> 16) & 0xFF
             ps = (can_id >> 8) & 0xFF
             dp = (can_id >> 24) & 1
@@ -372,6 +468,9 @@ class Nmea2000Bridge:
         return True
 
     def timer_tick(self):
+        if self.tx_paused:
+            return True
+
         now = time.monotonic()
         
         # Publish batteries every 1.0s (1.0 Hz)

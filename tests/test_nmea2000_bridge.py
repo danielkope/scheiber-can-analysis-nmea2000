@@ -1,4 +1,5 @@
 import importlib.util
+import errno
 import struct
 from pathlib import Path
 
@@ -88,3 +89,68 @@ def test_encode_pgn126464_pgn_list():
     rx_list = n2k_bridge.encode_pgn126464_pgn_list(1)
     assert rx_list[0] == 1
     assert len(rx_list) == 1 + 3 * 3
+
+
+class SendSocket:
+    def __init__(self, send_error=None):
+        self.send_error = send_error
+        self.frames = []
+
+    def send(self, frame):
+        self.frames.append(frame)
+        if self.send_error is not None:
+            raise self.send_error
+        return len(frame)
+
+
+def bridge_for_tx_test(sock):
+    bridge = n2k_bridge.Nmea2000Bridge.__new__(n2k_bridge.Nmea2000Bridge)
+    bridge.sock = sock
+    bridge.iface = "can1"
+    bridge.tx_paused = False
+    bridge.tx_paused_since = None
+    bridge.tx_pause_reason = None
+    bridge.tx_skipped = 0
+    bridge.last_enobufs_log = float("-inf")
+    return bridge
+
+
+def test_enobufs_pauses_and_suppresses_further_transmission(capsys):
+    sock = SendSocket(OSError(errno.ENOBUFS, "No buffer space available"))
+    bridge = bridge_for_tx_test(sock)
+
+    assert bridge.send_can_frame(0x19F21469, bytes(8)) is False
+    assert bridge.tx_paused is True
+    assert bridge.tx_pause_reason == "SocketCAN ENOBUFS"
+    assert len(sock.frames) == 1
+
+    assert bridge.send_can_frame(0x0DF20D69, bytes(8)) is False
+    assert len(sock.frames) == 1
+    assert bridge.tx_skipped == 1
+    assert capsys.readouterr().out.count("SocketCAN ENOBUFS") == 1
+
+
+def test_error_passive_pauses_and_valid_traffic_resumes():
+    sock = SendSocket()
+    bridge = bridge_for_tx_test(sock)
+    passive = bytes([0, n2k_bridge.CAN_ERR_CRTL_TX_PASSIVE])
+
+    bridge.handle_can_error(n2k_bridge.CAN_ERR_FLAG | n2k_bridge.CAN_ERR_CRTL, passive)
+    assert bridge.tx_paused is True
+    assert bridge.send_can_frame(0x19F21469, bytes(8)) is False
+    assert len(sock.frames) == 0
+
+    bridge.resume_transmission("valid CAN traffic received")
+    assert bridge.tx_paused is False
+    assert bridge.send_can_frame(0x19F21469, bytes(8)) is True
+    assert len(sock.frames) == 1
+
+
+def test_enobufs_log_is_rate_limited_across_bus_flaps(capsys):
+    bridge = bridge_for_tx_test(SendSocket())
+
+    bridge.pause_transmission("SocketCAN ENOBUFS")
+    bridge.resume_transmission("valid CAN traffic received")
+    bridge.pause_transmission("SocketCAN ENOBUFS")
+
+    assert capsys.readouterr().out.count("SocketCAN ENOBUFS") == 1

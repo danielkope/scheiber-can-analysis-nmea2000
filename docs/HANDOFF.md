@@ -129,6 +129,8 @@ B&G Zeus3 published specifications include PGN 127505 as a receive PGN, so the s
 
 On 2026-08-23 the NMEA interface `can1` temporarily entered `ERROR-PASSIVE`: the chartplotter and all other NMEA 2000 devices had intentionally been powered off, leaving the Cerbo as the only active physical CAN node. A CAN controller cannot acknowledge its own transmission, so the Cerbo accumulated ACK errors until another NMEA node was powered again at about 11:01 UTC. It never went bus-off and recovered without a software restart. This is an expected consequence of the vessel's NMEA power topology, not evidence of a charger-induced voltage spike. The proprietary Scheiber interface is separate; `/run/scheiber-can-if` records its auto-resolved name.
 
+The custom `scheiber-n2k` service pauses its own transmissions on SocketCAN error-passive or `ENOBUFS`, rate-limits that diagnostic, and resumes when valid traffic returns. This prevents its four periodic frames per second from adding log noise or more queued data while the NMEA network is off. Venus native NMEA output remains independent, so `can1` itself may still show error-passive until another physical node is powered.
+
 ### House batteries
 
 Six IDs:
