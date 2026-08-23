@@ -20,8 +20,8 @@ Tested environment:
 ```text
 Cerbo GX / Venus OS v3.75
 kernel 6.12.90-venus-2, armv7l
-DSD TECH SH-C30A / gs_usb
-Scheiber CAN can2 @ 250000 bit/s
+DSD TECH SH-C30A / gs_usb, auto-resolved (currently can0)
+NMEA 2000 / VE.Can on built-in can1 @ 250000 bit/s
 service /service/scheiber-gx
 persistent app /data/scheiber-gx
 ```
@@ -108,24 +108,26 @@ tanks.fuel.92
 Native Venus NMEA 2000-out mappings (the Signal K tank converter is disabled):
 
 ```text
-tanks.freshWater.90 -> PGN 127505 instance 6 Water
-tanks.fuel.91       -> PGN 127505 instance 7 Fuel
-tanks.fuel.92       -> PGN 127505 instance 8 Fuel
+tanks.freshWater.90 -> PGN 127505 instance 0 Water
+tanks.fuel.91       -> PGN 127505 instance 0 Fuel
+tanks.fuel.92       -> PGN 127505 instance 1 Fuel
 ```
 
 Observed loopback from the Cerbo VE.Can/NMEA 2000 connection:
 
 ```text
-tanks.freshWater.6  source n2k-on-ve.can-socket.209 (127505)
-tanks.fuel.7        source n2k-on-ve.can-socket.210 (127505)
-tanks.fuel.8        source n2k-on-ve.can-socket.211 (127505)
+tanks.freshWater.0  source n2k-on-ve.can-socket.<dynamic> (127505)
+tanks.fuel.0        source n2k-on-ve.can-socket.<dynamic> (127505)
+tanks.fuel.1        source n2k-on-ve.can-socket.<dynamic> (127505)
 ```
 
-The looped-back values matched the Venus values. The `209/210/211` values are NMEA source addresses, not tank instances, and should not be treated as stable configuration identifiers.
+The looped-back values matched the Venus values. Numeric suffixes after `n2k-on-ve.can-socket` are NMEA source addresses, not tank instances, and should not be treated as stable configuration identifiers.
 
-The custom `scheiber-n2k` gateway deliberately excludes PGN 127505. This prevents the obsolete Water 0 / Fuel 0 / Fuel 1 sources from duplicating the native Venus instances 6 / 7 / 8.
+The custom `scheiber-n2k` gateway deliberately excludes PGN 127505. Its former encoder reversed the PGN's type and instance nibbles, causing fresh-water data to appear as Fuel 1 and diesel-2 data to appear as Water 0. Removing that publisher leaves the correctly encoded native Venus Water 0 / Fuel 0 / Fuel 1 sources for the Zeus3.
 
 B&G Zeus3 published specifications include PGN 127505 as a receive PGN, so the standard on-bus representation is compatible with the plotter. See `docs/SIGNALK_NMEA2000.md` for display/source setup guidance and troubleshooting.
+
+On 2026-08-23 the NMEA interface `can1` temporarily entered `ERROR-PASSIVE`: the Cerbo was transmitting but received no CAN acknowledgements. It never went bus-off and recovered without a software restart when another physical NMEA node/backbone returned at about 11:01 UTC. The logs cannot distinguish backbone power loss from a cable/termination/transceiver-power interruption, and contain no evidence of a charger-induced voltage spike. The proprietary Scheiber interface is separate; `/run/scheiber-can-if` records its auto-resolved name.
 
 ### House batteries
 
@@ -181,7 +183,9 @@ svc -u /service/scheiber-gx
 
 tail -n 100 /data/scheiber-gx/bridge.log
 cat /data/scheiber-gx/status.json
-ip -details -statistics link show can2
+cat /run/scheiber-can-if
+ip -details -statistics link show "$(cat /run/scheiber-can-if)"
+ip -details -statistics link show can1
 
 dbus -y com.victronenergy.genset.scheiber /Connected GetValue
 dbus -y com.victronenergy.genset.scheiber /Start GetValue

@@ -105,7 +105,7 @@ On Venus OS the same modules may already be present; `modprobe` is attempted by 
 Stop/disconnect the adapter and correct wiring/termination before continuing. Check:
 
 ```bash
-ip -details -statistics link show can2
+ip -details -statistics link show "$(cat /run/scheiber-can-if)"
 ```
 
 for increasing RX/TX errors, drops, or bus-off.

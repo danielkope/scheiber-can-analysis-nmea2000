@@ -71,7 +71,7 @@ cd /data/scheiber-gx-installer
 wget -O install.sh \
   https://raw.githubusercontent.com/danielkope/scheiber-can-analysis-nmea2000/main/cerbo/install.sh
 chmod +x install.sh
-CAN_IF=can2 CAN_BITRATE=250000 ./install.sh
+CAN_IF=auto CAN_BITRATE=250000 ./install.sh
 ```
 
 The installer downloads the complete `bridge.py`, compiles it, verifies the pinned SHA-256, backs up the previous installed script when present, and restarts the runit service. See [`cerbo/README.md`](cerbo/README.md) for separate fresh-install/update explanations and the integration guide for the system-battery requirement and post-stop `OFF_IDLE` restart caveat.
@@ -102,7 +102,7 @@ tanks.fuel.91
 tanks.fuel.92
 ```
 
-Venus OS native NMEA 2000-out publishes them as PGN 127505 Fluid Level using NMEA tank instances 6, 7, and 8. Signal K receives those PGNs back from the VE.Can/NMEA 2000 connection with matching level and capacity values. The custom `scheiber-n2k` gateway and the `signalk-to-nmea2000` plugin must not publish these tanks in parallel.
+Venus OS native NMEA 2000-out publishes them as PGN 127505 Fluid Level using Fresh Water instance 0, Port Fuel instance 0, and Starboard Fuel instance 1. Signal K receives those PGNs back from the VE.Can/NMEA 2000 connection with matching level and capacity values. The custom `scheiber-n2k` gateway and the `signalk-to-nmea2000` plugin must not publish these tanks in parallel.
 
 The live mapping and B&G Zeus3 display/setup guidance are in [`docs/SIGNALK_NMEA2000.md`](docs/SIGNALK_NMEA2000.md). The consolidated standard-PGN register is in [`docs/NMEA2000_MAPPING.md`](docs/NMEA2000_MAPPING.md).
 
@@ -321,7 +321,7 @@ Scheiber CAN and NMEA 2000 remain separate protocols and separate CAN interfaces
 On the current Cerbo installation the preferred gateway path is:
 
 ```text
-Scheiber bus -> SH-C30A/can2 -> Victron D-Bus -> Signal K -> VE.Can/NMEA 2000
+Scheiber bus -> auto-resolved SH-C30A SocketCAN interface -> Victron D-Bus -> Signal K -> VE.Can/NMEA 2000
 ```
 
 The three tank mappings are now live on NMEA 2000 as standard PGN 127505. Other mappings remain staged according to confidence: generator starter voltage is the recommended next battery value; experimental engine-battery identity/scale and candidate house current are not ready for authoritative NMEA 2000 publication.

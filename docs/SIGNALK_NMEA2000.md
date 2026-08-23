@@ -27,7 +27,7 @@ Victron Venus Plugin             Venus OS native
         |                              |
         v                              v
 tanks.freshWater.90              PGN 127505
-tanks.fuel.91                    tank instance 6/7/8
+tanks.fuel.91                    Water 0 / Fuel 0 / Fuel 1
 tanks.fuel.92                         |
         |                              v
         |                        VE.Can / NMEA 2000 (can1)
@@ -75,8 +75,8 @@ Do not confuse these identifiers:
 | Numbers | Meaning |
 |---|---|
 | `90 / 91 / 92` | Venus/Signal K tank-path instances created from the three D-Bus services |
-| `6 / 7 / 8` | NMEA 2000 tank instances observed in PGN 127505 |
-| `209 / 210 / 211` | NMEA 2000 source addresses observed during address claim |
+| Water `0`, Fuel `0`, Fuel `1` | Fluid type and instance encoded in PGN 127505 |
+| `210 / 211 / 212` in the 2026-08-23 capture | Dynamic NMEA 2000 source addresses assigned during address claim |
 
 The NMEA source addresses are not stable configuration identifiers and can change after address claiming.
 
@@ -85,15 +85,25 @@ The NMEA source addresses are not stable configuration identifiers and can chang
 On the tested Cerbo the native Venus NMEA 2000-out path produced PGN 127505, which Signal K decoded back through `n2k-on-ve.can-socket` as:
 
 ```text
-tanks.freshWater.6.capacity      0.600 m3   n2k-on-ve.can-socket.209 (127505)
-tanks.freshWater.6.currentLevel  0.71       n2k-on-ve.can-socket.209 (127505)
+tanks.freshWater.0.capacity      0.600 m3   n2k-on-ve.can-socket.<dynamic> (127505)
+tanks.freshWater.0.currentLevel  0.42       n2k-on-ve.can-socket.<dynamic> (127505)
 
-tanks.fuel.7.capacity            0.500 m3   n2k-on-ve.can-socket.210 (127505)
-tanks.fuel.7.currentLevel        ~0.63      n2k-on-ve.can-socket.210 (127505)
+tanks.fuel.0.capacity            0.500 m3   n2k-on-ve.can-socket.<dynamic> (127505)
+tanks.fuel.0.currentLevel        0.43       n2k-on-ve.can-socket.<dynamic> (127505)
 
-tanks.fuel.8.capacity            0.500 m3   n2k-on-ve.can-socket.211 (127505)
-tanks.fuel.8.currentLevel        0.79       n2k-on-ve.can-socket.211 (127505)
+tanks.fuel.1.capacity            0.500 m3   n2k-on-ve.can-socket.<dynamic> (127505)
+tanks.fuel.1.currentLevel        0.74       n2k-on-ve.can-socket.<dynamic> (127505)
 ```
+
+The 2026-08-23 raw capture confirmed the actual first-byte encoding and capacities:
+
+```text
+19F211D2#10032970170000FF  Water 0, 42%, 600 L
+19F211D3#00FD2988130000FF  Fuel 0,  43%, 500 L
+19F211D4#01444888130000FF  Fuel 1,  74%, 500 L
+```
+
+For PGN 127505 byte 0, the low nibble is the fluid instance and the high nibble is the fluid type (`0 = Fuel`, `1 = Water`). The former custom `scheiber-n2k` tank encoder reversed those nibbles. As a result, its fresh-water payload appeared as Fuel 1 and its diesel-2 payload appeared as Water 0; only Fuel 0 happened to encode correctly. That incorrect publisher has been removed. Native Venus remains the sole tank publisher.
 
 The matching Venus-side sources were:
 
@@ -167,7 +177,7 @@ Leave it enabled.
 
 This is the working NMEA 2000 / VE.Can input connection on the tested Cerbo. It is also what makes the useful PGN 127505 loopback visible in Signal K.
 
-Do not create a new NMEA 2000 connection on `can2`; `can2` belongs to the proprietary Scheiber network.
+Do not point a new NMEA 2000 connection at the auto-resolved USB Scheiber interface (currently `can0`). The vessel NMEA 2000 connection is `can1`.
 
 ### Do not duplicate the tank output in `Signal K to NMEA 2000`
 
@@ -187,7 +197,7 @@ tanks.fuel.91       -> 1
 tanks.fuel.92       -> 2
 ```
 
-and do not re-publish the loopback paths `.6/.7/.8`.
+and do not re-publish the native loopback paths `freshWater.0`, `fuel.0`, or `fuel.1`.
 
 Venus OS is already publishing the tanks. Enabling a second tank publisher can create duplicate PGN 127505 sources and confusing source selection on the MFD.
 
@@ -231,9 +241,9 @@ freshWater.90  source venus.com.victronenergy.tank.scheiber_fresh
 fuel.91        source venus.com.victronenergy.tank.scheiber_diesel1
 fuel.92        source venus.com.victronenergy.tank.scheiber_diesel2
 
-freshWater.6   source n2k-on-ve.can-socket.<src>, pgn 127505
-fuel.7         source n2k-on-ve.can-socket.<src>, pgn 127505
-fuel.8         source n2k-on-ve.can-socket.<src>, pgn 127505
+freshWater.0   source n2k-on-ve.can-socket.<src>, pgn 127505
+fuel.0         source n2k-on-ve.can-socket.<src>, pgn 127505
+fuel.1         source n2k-on-ve.can-socket.<src>, pgn 127505
 ```
 
 If the `.90/.91/.92` paths are absent, troubleshoot D-Bus -> Venus Plugin first.
@@ -261,12 +271,12 @@ Find the incoming Fluid Level / tank sources created by the Cerbo/Venus gateway 
 The live installation uses the NMEA tank instances already assigned by Venus:
 
 ```text
-instance 6  = Fresh Water
-instance 7  = Diesel Tank 1 / Fuel Port
-instance 8  = Diesel Tank 2 / Fuel Starboard
+Water instance 0 = Fresh Water
+Fuel instance 0  = Diesel Tank 1 / Fuel Port
+Fuel instance 1  = Diesel Tank 2 / Fuel Starboard
 ```
 
-Do not key the setup to CAN source addresses such as `209/210/211`; those may change.
+Do not key the setup to CAN source addresses such as `210/211/212`; those may change.
 
 After the sources are selected, configure meaningful labels/locations on the Zeus3 as available, for example:
 
@@ -276,7 +286,7 @@ Fuel Port
 Fuel STBD
 ```
 
-The tested Zeus3 then displayed the tank values correctly without renumbering the tanks to 0/1/2.
+The tested Zeus3 displays these standard Water 0 / Fuel 0 / Fuel 1 identities correctly.
 
 ## What success looks like
 
@@ -291,7 +301,7 @@ Field photographs and Cerbo screenshots are kept in [`INTEGRATION_RESULTS.md`](I
 
 ### Incident Post-Mortem: Core NMEA 2000 & B&G Zeus3 Integration Discoveries
 
-During engineering and testing, three critical root causes were identified and resolved:
+During engineering and testing, five critical root causes were identified and resolved or isolated:
 
 #### 1. The "Unknown Tank" Root Cause (Tank Instance Mismatch)
 * **Symptom**: The B&G Zeus3 displayed `Scheiber Tank Sensor 501.7 Unknown Tank` and `501.8 Unknown Tank`.
@@ -321,6 +331,12 @@ During engineering and testing, three critical root causes were identified and r
 * **Symptom**: SmartShunt DC Detailed Status (`PGN 127506`), SoC, Solar MPPT, and Inverter data vanished from the vessel network.
 * **Root Cause**: Victron settings had `Vecan/can0/N2kGatewayEnabled = 1` (exporting to the isolated Scheiber bus) and `Vecan/can1/N2kGatewayEnabled = 0` (disabled on the actual vessel N2K backbone).
 * **Resolution**: Enforced `Vecan/can1/N2kGatewayEnabled = 1` and `Vecan/can0/N2kGatewayEnabled = 0` in `install.sh` and `/data/rc.local`.
+
+#### 5. The 2026-08-23 transient `can1` outage
+* **Observed state**: `can1` remained administratively `UP`, but entered `ERROR-PASSIVE` with transmit error counter 128, receive error counter 0, and no completed frames. The `scheiber-n2k` service remained running and logged `OSError: [Errno 105] No buffer space available` as unacknowledged transmissions filled the kernel queue.
+* **What this proves**: the Cerbo CAN controller was trying to transmit, but no other physical NMEA 2000 node was acknowledging frames. The controller never reached `BUS-OFF`; there was no Cerbo reboot, CAN-interface removal, USB disconnect, `vecan-dbus` crash, or service restart at recovery.
+* **Recovery**: send failures continued through `2026-08-23 11:01:00 UTC`, then stopped without a software action. `can1` returned to normal `ERROR-ACTIVE` with TX/RX error counters `0/0`, and live traffic resumed. This strongly indicates that a powered/connected physical peer or backbone returned at that moment.
+* **Causal limit**: SocketCAN records the missing acknowledgement but cannot distinguish whether the external cause was backbone power being switched off, a temporarily disconnected cable/drop, or loss of termination/transceiver power. The logs contain no evidence tying the event to charger switching or a voltage spike.
 
 ---
 
@@ -367,13 +383,13 @@ Expected output:
 * `PGN 127508` (Battery Status): Port (Inst 0), Starboard (Inst 1), Generator (Inst 2)
 * `PGN 127501` (Binary Switch Bank): Bank 1 (15 Channels - Scheiber Multibloc V8)
 
-The gateway at address `0x69` must neither broadcast nor advertise PGN 127505. The only tank sources should be the native Venus instances 6, 7, and 8.
+The gateway at address `0x69` must neither broadcast nor advertise PGN 127505. The only tank data should be native Venus Water 0, Fuel 0, and Fuel 1.
 
 #### Step 5: Refresh Chartplotter Data Sources (B&G Zeus3)
 On the B&G Zeus3 screen:
 1. Navigate to **Settings &rarr; Network &rarr; Sources**.
 2. Tap **Auto Select** to re-bind to the newly claimed N2K dynamic source addresses.
-3. Under **Fuel** and **Fresh Water**, select Fresh Water (Inst 6), Port Fuel (Inst 7), and Starboard Fuel (Inst 8). Remove or ignore cached instance-0/1 sources from the older custom publisher.
+3. Under **Fuel** and **Fresh Water**, select native Venus Fresh Water (Inst 0), Port Fuel (Inst 0), and Starboard Fuel (Inst 1). Ignore a cached source at address `0x69`; that was the removed custom publisher.
 
 ---
 

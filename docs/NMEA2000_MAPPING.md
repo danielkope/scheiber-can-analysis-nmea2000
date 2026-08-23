@@ -7,7 +7,7 @@ Scheiber CAN and NMEA 2000 are separate CAN segments. Do not electrically join t
 The tested Cerbo path is:
 
 ```text
-Scheiber CAN (can2)
+Scheiber CAN (auto-resolved USB interface; currently can0)
   -> cerbo/bridge.py
   -> Victron D-Bus
   -> Venus OS native NMEA 2000-out
@@ -24,7 +24,7 @@ Victron D-Bus
 
 VE.Can / NMEA 2000
   -> n2k-on-ve.can-socket
-  -> Signal K .6/.7/.8 PGN 127505 loopback
+  -> Signal K freshWater.0 / fuel.0 / fuel.1 PGN 127505 loopback
 ```
 
 For the three tanks, do **not** add a second Signal K -> NMEA 2000 publisher. Native Venus OS output is already working.
@@ -33,9 +33,9 @@ For the three tanks, do **not** add a second Signal K -> NMEA 2000 publisher. Na
 
 | Scheiber / Victron signal | NMEA 2000 PGN | Instance plan | Status |
 |---|---:|---|---|
-| Fresh water level + 600 L capacity | 127505 Fluid Level | Venus-assigned instance **6**, Water | live on Zeus3 |
-| Diesel tank 1 level + 500 L capacity | 127505 Fluid Level | Venus-assigned instance **7**, Fuel | live on Zeus3 |
-| Diesel tank 2 level + 500 L capacity | 127505 Fluid Level | Venus-assigned instance **8**, Fuel | live on Zeus3 |
+| Fresh water level + 600 L capacity | 127505 Fluid Level | instance **0**, Water | live on Zeus3 |
+| Diesel tank 1 level + 500 L capacity | 127505 Fluid Level | instance **0**, Fuel | live on Zeus3 |
+| Diesel tank 2 level + 500 L capacity | 127505 Fluid Level | instance **1**, Fuel | live on Zeus3 |
 | Generator starter battery voltage | 127508 Battery Status | assign unused battery instance if intentionally exported | recommended next; source field strong |
 | Six house battery voltages | 127508 Battery Status | deliberate unique instances | voltage confirmed; optional |
 | Six house battery SoC values | 127506 DC Detailed Status | same house-battery instances | SoC confirmed for this installation; optional |
@@ -65,9 +65,9 @@ These are the Signal K paths created from the native Victron D-Bus tank services
 The live vessel network carries PGN 127505 and Signal K receives it back as:
 
 ```text
-tanks.freshWater.6  source n2k-on-ve.can-socket.209 (127505)
-tanks.fuel.7        source n2k-on-ve.can-socket.210 (127505)
-tanks.fuel.8        source n2k-on-ve.can-socket.211 (127505)
+tanks.freshWater.0  source n2k-on-ve.can-socket.<dynamic> (127505)
+tanks.fuel.0        source n2k-on-ve.can-socket.<dynamic> (127505)
+tanks.fuel.1        source n2k-on-ve.can-socket.<dynamic> (127505)
 ```
 
 The looped-back values match the Venus values and corrected SI capacities:
@@ -78,11 +78,11 @@ Diesel 1: 62-63% during validation, 0.500 m3 capacity
 Diesel 2: 79%,                    0.500 m3 capacity
 ```
 
-The observed NMEA source addresses `209/210/211` are not tank instances and are not stable identifiers.
+The NMEA source addresses observed after address claim are not tank instances and are not stable identifiers.
 
 ### B&G Zeus3 result
 
-The Zeus3 successfully displayed the native Venus instances `6/7/8`. No renumbering to `0/1/2` was needed.
+The Zeus3 successfully displayed the native Venus Water 0, Fuel 0, and Fuel 1 sources.
 
 The critical final setup step was selecting the appropriate incoming fluid-level sources in the Zeus3 Network/Sources advanced data-source selection UI. Once PGN 127505 loopback is visible on the Cerbo, a blank Zeus tank field should be treated first as a source-selection problem, not as a reason to create another gateway or republish the tanks.
 

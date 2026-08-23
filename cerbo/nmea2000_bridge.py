@@ -9,7 +9,7 @@ Consumes:
   1. PGN 127502 (Binary Switch Bank Control) from B&G Zeus3 chartplotter and updates D-Bus switch states.
 
 Tank PGN 127505 is deliberately not published here. Venus OS exports the native
-tank D-Bus services to NMEA 2000 as the canonical instances 6, 7, and 8.
+tank D-Bus services to NMEA 2000 as Water 0, Fuel 0, and Fuel 1.
 """
 
 import os

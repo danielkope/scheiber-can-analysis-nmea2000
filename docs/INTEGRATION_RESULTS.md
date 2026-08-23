@@ -13,12 +13,12 @@ The Zeus3 can display the native Venus NMEA 2000 tank data after the correct inc
 The live NMEA representation is PGN 127505 with Venus-assigned tank instances:
 
 ```text
-6 = Fresh Water
-7 = Diesel Tank 1 / Fuel Port
-8 = Diesel Tank 2 / Fuel STBD
+Water 0 = Fresh Water
+Fuel 0  = Diesel Tank 1 / Fuel Port
+Fuel 1  = Diesel Tank 2 / Fuel STBD
 ```
 
-The important reproduction lesson is that **no 0/1/2 instance remapping was required**. Once PGN 127505 was already visible in Signal K loopback, the missing final step was B&G source selection.
+The fluid type is part of the NMEA 2000 identity, so Water 0 and Fuel 0 are distinct. Once PGN 127505 is visible in Signal K loopback, the remaining step is B&G source selection.
 
 ## Cerbo GX tank integration
 
@@ -67,11 +67,11 @@ Keep the vessel's intended SmartShunt/system battery explicitly selected in Venu
 
 A new installation should be considered end-to-end healthy when the following layers agree:
 
-1. `can2` receives the proprietary Scheiber frames at 250 kbit/s without bus errors.
+1. The interface named in `/run/scheiber-can-if` receives the proprietary Scheiber frames at 250 kbit/s without bus errors (currently `can0`).
 2. `/service/scheiber-gx` is up and its log/status file show fresh data.
 3. The three native Victron tank services exist and expose sensible `/Level`, `/Capacity` and `/Remaining` values.
 4. Signal K shows `tanks.freshWater.90`, `tanks.fuel.91` and `tanks.fuel.92` from `venus.*` sources.
-5. Signal K also receives PGN 127505 loopback through `n2k-on-ve.can-socket`, observed on this installation as `.6/.7/.8`.
+5. Signal K also receives PGN 127505 loopback through `n2k-on-ve.can-socket` as `freshWater.0`, `fuel.0`, and `fuel.1`.
 6. The Zeus3 has the correct incoming Fluid Level sources selected and displays the fresh-water and two fuel tanks.
 7. The Cerbo UI presents generator control and the desired tank/battery devices through normal Victron pages.
 

@@ -10,8 +10,8 @@ Tested environment:
 Victron Cerbo GX
 Venus OS v3.75 (20260624163305 v3.75)
 Linux 6.12.90-venus-2, armv7l
-DSD TECH SH-C30A via gs_usb
-Scheiber CAN can2 @ 250000 bit/s
+DSD TECH SH-C30A via gs_usb, auto-resolved (currently can0)
+Vessel NMEA 2000 / VE.Can on built-in can1 @ 250000 bit/s
 29-bit extended CAN identifiers
 ```
 
@@ -145,7 +145,7 @@ wget -O install.sh \
   https://raw.githubusercontent.com/danielkope/scheiber-can-analysis-nmea2000/main/cerbo/install.sh
 chmod +x install.sh
 
-CAN_IF=can2 CAN_BITRATE=250000 ./install.sh
+CAN_IF=auto CAN_BITRATE=250000 ./install.sh
 ```
 
 To test an open branch before merge:
@@ -156,7 +156,7 @@ BASE="https://raw.githubusercontent.com/danielkope/scheiber-can-analysis-nmea200
 
 wget -O install.sh "$BASE/install.sh"
 chmod +x install.sh
-RAW_BASE="$BASE" CAN_IF=can2 CAN_BITRATE=250000 ./install.sh
+RAW_BASE="$BASE" CAN_IF=auto CAN_BITRATE=250000 ./install.sh
 ```
 
 The installer performs this sequence:
@@ -177,7 +177,7 @@ A failed download, compile, or checksum happens before the installed bridge is r
 
 ```bash
 cd /path/to/scheiber-can-analysis-nmea2000
-CAN_IF=can2 CAN_BITRATE=250000 ./cerbo/install.sh
+CAN_IF=auto CAN_BITRATE=250000 ./cerbo/install.sh
 ```
 
 When local `cerbo/bridge.py` and `cerbo/service/run` exist, the installer uses those files directly.
@@ -200,7 +200,8 @@ The persistent runtime files live under `/data`.
 ### SocketCAN
 
 ```bash
-ip -details -statistics link show can2
+cat /run/scheiber-can-if
+ip -details -statistics link show "$(cat /run/scheiber-can-if)"
 ```
 
 Expected essentials:
@@ -213,7 +214,7 @@ Expected essentials:
 Passive traffic check:
 
 ```bash
-candump -L can2
+candump -L "$(cat /run/scheiber-can-if)"
 ```
 
 ### Bridge process
@@ -590,7 +591,7 @@ For a labelled passive capture:
 ```bash
 mkdir -p /data/scheiber-captures
 OUT=/data/scheiber-captures/capture-$(date +%Y%m%d-%H%M%S).log
-candump -L can2 > "$OUT"
+candump -L "$(cat /run/scheiber-can-if)" > "$OUT"
 ```
 
 Do not use broad CAN replay as a diagnostic technique on the live vessel bus.
