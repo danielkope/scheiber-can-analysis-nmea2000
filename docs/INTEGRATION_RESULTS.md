@@ -28,15 +28,15 @@ The bridge publishes native Victron tank services for all three Scheiber tanks. 
 
 ```text
 Fresh Water    600 L
-Diesel Tank 1  500 L
-Diesel Tank 2  500 L
+Diesel Tank 1  520 L
+Diesel Tank 2  520 L
 ```
 
-At one observed point the Cerbo showed approximately:
+The screenshot above predates the 2026-08-24 capacity correction and therefore shows the diesel tanks as 500 L. With the corrected 520 L configuration, the same observed percentages correspond to approximately:
 
 ```text
-Diesel Tank 1  62%   310 / 500 L
-Diesel Tank 2  79%   395 / 500 L
+Diesel Tank 1  62%   322 / 520 L
+Diesel Tank 2  79%   411 / 520 L
 Fresh Water    74%   444 / 600 L
 ```
 

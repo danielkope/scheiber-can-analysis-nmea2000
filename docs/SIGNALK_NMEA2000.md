@@ -62,8 +62,8 @@ The vessel capacities are:
 
 ```text
 Fresh water    600 L = 0.600 m3
-Diesel tank 1  500 L = 0.500 m3
-Diesel tank 2  500 L = 0.500 m3
+Diesel tank 1  520 L = 0.520 m3
+Diesel tank 2  520 L = 0.520 m3
 ```
 
 Victron D-Bus `/Capacity` and `/Remaining` are cubic metres. Signal K tank level is a ratio internally.
@@ -88,19 +88,19 @@ On the tested Cerbo the native Venus NMEA 2000-out path produced PGN 127505, whi
 tanks.freshWater.0.capacity      0.600 m3   n2k-on-ve.can-socket.<dynamic> (127505)
 tanks.freshWater.0.currentLevel  0.42       n2k-on-ve.can-socket.<dynamic> (127505)
 
-tanks.fuel.0.capacity            0.500 m3   n2k-on-ve.can-socket.<dynamic> (127505)
+tanks.fuel.0.capacity            0.520 m3   n2k-on-ve.can-socket.<dynamic> (127505)
 tanks.fuel.0.currentLevel        0.43       n2k-on-ve.can-socket.<dynamic> (127505)
 
-tanks.fuel.1.capacity            0.500 m3   n2k-on-ve.can-socket.<dynamic> (127505)
+tanks.fuel.1.capacity            0.520 m3   n2k-on-ve.can-socket.<dynamic> (127505)
 tanks.fuel.1.currentLevel        0.74       n2k-on-ve.can-socket.<dynamic> (127505)
 ```
 
-The 2026-08-23 raw capture confirmed the actual first-byte encoding and capacities:
+The 2026-08-23 raw capture confirmed the actual first-byte encoding, but still contained the former incorrect 500 L diesel configuration:
 
 ```text
 19F211D2#10032970170000FF  Water 0, 42%, 600 L
-19F211D3#00FD2988130000FF  Fuel 0,  43%, 500 L
-19F211D4#01444888130000FF  Fuel 1,  74%, 500 L
+19F211D3#00FD2988130000FF  Fuel 0,  43%, 500 L (obsolete capacity)
+19F211D4#01444888130000FF  Fuel 1,  74%, 500 L (obsolete capacity)
 ```
 
 For PGN 127505 byte 0, the low nibble is the fluid instance and the high nibble is the fluid type (`0 = Fuel`, `1 = Water`). The former custom `scheiber-n2k` tank encoder reversed those nibbles. As a result, its fresh-water payload appeared as Fuel 1 and its diesel-2 payload appeared as Water 0; only Fuel 0 happened to encode correctly. That incorrect publisher has been removed. Native Venus remains the sole tank publisher.
@@ -112,10 +112,10 @@ tanks.freshWater.90.currentLevel  0.71
 tanks.freshWater.90.capacity      0.600
 
 tanks.fuel.91.currentLevel        0.63
-tanks.fuel.91.capacity            0.500
+tanks.fuel.91.capacity            0.520
 
 tanks.fuel.92.currentLevel        0.79
-tanks.fuel.92.capacity            0.500
+tanks.fuel.92.capacity            0.520
 ```
 
 ## Native NMEA 2000 Gateway (`cerbo/nmea2000_bridge.py`)
@@ -223,8 +223,8 @@ Expected capacities:
 
 ```text
 fresh   0.600 m3
-diesel1 0.500 m3
-diesel2 0.500 m3
+diesel1 0.520 m3
+diesel2 0.520 m3
 ```
 
 ### 2. Verify Signal K's Venus-side tank tree

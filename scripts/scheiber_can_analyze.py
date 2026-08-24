@@ -156,7 +156,7 @@ def summarize(
 
 def run(log_path: Path, output_dir: Path, config_path: Path | None = None) -> dict[str, Any]:
     config: dict[str, Any] = {
-        "tanks": {"water_l": 600.0, "diesel_1_l": 500.0, "diesel_2_l": 500.0}
+        "tanks": {"water_l": 600.0, "diesel_1_l": 520.0, "diesel_2_l": 520.0}
     }
     if config_path is not None:
         config = json.loads(config_path.read_text(encoding="utf-8"))

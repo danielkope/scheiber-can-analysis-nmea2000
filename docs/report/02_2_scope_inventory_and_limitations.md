@@ -9,7 +9,7 @@
 | Generator-start battery | 1                  | Likely charged by 25 A family, not proven                         |
 | Battery chargers        | 3                  | 60 A, 40 A, 25 A signatures                                       |
 | Water tank              | 1 x 600 L          | Level confirmed                                                   |
-| Diesel tanks            | 2 x 500 L          | Levels confirmed                                                  |
+| Diesel tanks            | 2 x 520 L          | Levels confirmed                                                  |
 | Source panels           | AC and House       | Request/applied states confirmed                                  |
 | Generator               | 1                  | Direct START/STOP command semantics confirmed; AC telemetry observed |
 

@@ -34,8 +34,8 @@ For the three tanks, do **not** add a second Signal K -> NMEA 2000 publisher. Na
 | Scheiber / Victron signal | NMEA 2000 PGN | Instance plan | Status |
 |---|---:|---|---|
 | Fresh water level + 600 L capacity | 127505 Fluid Level | instance **0**, Water | live on Zeus3 |
-| Diesel tank 1 level + 500 L capacity | 127505 Fluid Level | instance **0**, Fuel | live on Zeus3 |
-| Diesel tank 2 level + 500 L capacity | 127505 Fluid Level | instance **1**, Fuel | live on Zeus3 |
+| Diesel tank 1 level + 520 L capacity | 127505 Fluid Level | instance **0**, Fuel | live on Zeus3 |
+| Diesel tank 2 level + 520 L capacity | 127505 Fluid Level | instance **1**, Fuel | live on Zeus3 |
 | Generator starter battery voltage | 127508 Battery Status | assign unused battery instance if intentionally exported | recommended next; source field strong |
 | Six house battery voltages | 127508 Battery Status | deliberate unique instances | voltage confirmed; optional |
 | Six house battery SoC values | 127506 DC Detailed Status | same house-battery instances | SoC confirmed for this installation; optional |
@@ -74,8 +74,8 @@ The looped-back values match the Venus values and corrected SI capacities:
 
 ```text
 Fresh:    71-74% during validation, 0.600 m3 capacity
-Diesel 1: 62-63% during validation, 0.500 m3 capacity
-Diesel 2: 79%,                    0.500 m3 capacity
+Diesel 1: 62-63% during validation, 0.520 m3 capacity
+Diesel 2: 79%,                    0.520 m3 capacity
 ```
 
 The NMEA source addresses observed after address claim are not tank instances and are not stable identifiers.

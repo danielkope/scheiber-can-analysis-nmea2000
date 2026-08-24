@@ -29,15 +29,15 @@ persistent app /data/scheiber-gx
 Bridge:
 
 ```text
-version 5.4.2
+version 5.10.3
 canonical source cerbo/bridge.py
 D-Bus service com.victronenergy.genset.scheiber
 Victron manager com.victronenergy.generator.startstop1
-SHA-256 6c25ce4b095385217564fc6bf6fdc843dfefd835993d643843811e7f0f737097
+SHA-256 a5298ceac805bd3cbb565e92c520cf376c2d8c50ed8dd1380f6b70683a7e8bfd
 field-tested v5.4.1 source SHA-256 b7acb294467147a50166ac1468fe64de37c8a0facca920f3d0e8f2f89ee5a5c1
 ```
 
-Version 5.4.2 keeps the field-tested v5.4.1 generator/CAN behavior and fixes the tank D-Bus volume unit. The repository now stores the complete production Python source directly; there is no encoded source, assembler, or install-time source patching.
+Version 5.10.3 publishes the corrected vessel capacities of 600 L fresh water and 520 L for each diesel tank. The repository stores the complete production Python source directly; there is no encoded source, assembler, or install-time source patching.
 
 Installation and debugging are in `docs/CERBO_GX_INTEGRATION.md`; the installer is `cerbo/install.sh`. Fresh installation and update both use that same direct-from-repository installer.
 
@@ -81,7 +81,7 @@ A future bridge version may queue a Victron `/Start=1` received while recently `
 
 ### Tanks
 
-`02040580` BE words: fresh %, diesel1 %, diesel2 %. Vessel capacities: 600 L, 500 L, 500 L.
+`02040580` BE words: fresh %, diesel1 %, diesel2 %. Vessel capacities: 600 L, 520 L, 520 L.
 
 Published native Victron tank services use the Victron D-Bus volume unit:
 
@@ -91,7 +91,7 @@ Published native Victron tank services use the Victron D-Bus volume unit:
 /Remaining  cubic metres
 ```
 
-Therefore the configured capacities are published as `0.600`, `0.500`, and `0.500 m3`. The service text formatter presents those values as litres for the GX UI. This unit correction is the runtime change from bridge v5.4.1 to v5.4.2.
+Therefore the configured capacities are published as `0.600`, `0.520`, and `0.520 m3`. The service text formatter presents those values as litres for the GX UI.
 
 ### Signal K / NMEA 2000 tanks
 

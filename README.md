@@ -28,8 +28,8 @@ The historical analyzer does not transmit Scheiber control frames. The optional 
 | Generator start battery | 1 | Starter voltage published from `0x00501020` bytes 0-1 LE x0.1 V |
 | Battery chargers | 3 | Device families with credible 12 V / 60 A, 12 V / 40 A, and 12 V / 25 A signatures |
 | Water tank | 600 L | Confirmed level mapping |
-| Diesel tank 1 | 500 L | Confirmed level mapping |
-| Diesel tank 2 | 500 L | Confirmed level mapping |
+| Diesel tank 1 | 520 L | Confirmed level mapping |
+| Diesel tank 2 | 520 L | Confirmed level mapping |
 | Power source panels | 2 | AC panel and House panel request/applied states decoded; bridge uses applied state receive-only |
 
 The capacities and inventory are centrally defined in [`config/system_config.json`](config/system_config.json).
@@ -57,8 +57,8 @@ The complete canonical runtime source is checked in directly as [`cerbo/bridge.p
 Current bridge:
 
 ```text
-version 5.10.2
-SHA-256 83b555c1ed77cf60bf38b441e3e04c088d1c6ae74089a4f99b638492782908d4
+version 5.10.3
+SHA-256 a5298ceac805bd3cbb565e92c520cf376c2d8c50ed8dd1380f6b70683a7e8bfd
 ```
 
 ### Fresh install or update
@@ -90,7 +90,7 @@ CAN ID `0x02040580` is four big-endian unsigned 16-bit words:
             +-------------- water    = 0x0054 = 84%
 ```
 
-The Cerbo bridge publishes these as native Victron tank services with configured vessel capacities of 600 L / 500 L / 500 L. Victron `/Capacity` and `/Remaining` use cubic metres, so those values are published as `0.600 / 0.500 / 0.500 m3` and the corresponding remaining volume in m3. `/Level` remains percent.
+The Cerbo bridge publishes these as native Victron tank services with configured vessel capacities of 600 L / 520 L / 520 L. Victron `/Capacity` and `/Remaining` use cubic metres, so those values are published as `0.600 / 0.520 / 0.520 m3` and the corresponding remaining volume in m3. `/Level` remains percent.
 
 ### Tanks on Signal K / NMEA 2000 — live
 
@@ -166,7 +166,7 @@ cansend can2 02460B88#02   # STOP
 
 The production bridge sends those commands only in response to the Victron connected-genset `/Start` command (or observes/adopts an externally generated Scheiber command). It sends no automatic CAN retry.
 
-A key live finding is that `STOPPED` and `OFF_IDLE` are not equivalent for immediate restart. The engine can reach 0 Hz quickly while the Scheiber controller takes roughly another minute to emit `02440B88#00`. A START sent in that settling interval was ignored; a START sent after `OFF_IDLE` worked. Bridge v5.4.2 documents this but does not yet queue an early start.
+A key live finding is that `STOPPED` and `OFF_IDLE` are not equivalent for immediate restart. The engine can reach 0 Hz quickly while the Scheiber controller takes roughly another minute to emit `02440B88#00`. A START sent in that settling interval was ignored; a START sent after `OFF_IDLE` worked. Bridge v5.10.3 documents this but does not yet queue an early start.
 
 See [`docs/GENERATOR_LIFECYCLE.md`](docs/GENERATOR_LIFECYCLE.md) and [`docs/CERBO_GX_INTEGRATION.md`](docs/CERBO_GX_INTEGRATION.md).
 

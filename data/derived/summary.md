@@ -14,8 +14,8 @@
 | Tank | Level | Capacity | Derived volume |
 |---|---:|---:|---:|
 | Water | 84% | 600 L | 504 L |
-| Diesel 1 | 63% | 500 L | 315 L |
-| Diesel 2 | 79% | 500 L | 395 L |
+| Diesel 1 | 63% | 520 L | 327.6 L |
+| Diesel 2 | 79% | 520 L | 410.8 L |
 
 ## Confirmed generator lifecycle mapping
 

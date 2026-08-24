@@ -10,7 +10,7 @@ assert spec is not None and spec.loader is not None
 mod = importlib.util.module_from_spec(spec)
 sys.modules[spec.name] = mod
 spec.loader.exec_module(mod)
-CAP = {"water_l": 600.0, "diesel_1_l": 500.0, "diesel_2_l": 500.0}
+CAP = {"water_l": 600.0, "diesel_1_l": 520.0, "diesel_2_l": 520.0}
 
 
 class DecoderTests(unittest.TestCase):
@@ -25,9 +25,9 @@ class DecoderTests(unittest.TestCase):
         self.assertEqual(values["water_level"], 84)
         self.assertEqual(values["water_volume"], 504.0)
         self.assertEqual(values["diesel_1_level"], 63)
-        self.assertEqual(values["diesel_1_volume"], 315.0)
+        self.assertEqual(values["diesel_1_volume"], 327.6)
         self.assertEqual(values["diesel_2_level"], 79)
-        self.assertEqual(values["diesel_2_volume"], 395.0)
+        self.assertEqual(values["diesel_2_volume"], 410.8)
 
     def test_panel_enum(self):
         values = self.values(0x02420B90, "04")

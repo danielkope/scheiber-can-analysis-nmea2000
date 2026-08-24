@@ -19,8 +19,8 @@ Canonical runtime source:
 
 ```text
 cerbo/bridge.py
-version 5.10.2
-SHA-256 83b555c1ed77cf60bf38b441e3e04c088d1c6ae74089a4f99b638492782908d4
+version 5.10.3
+SHA-256 a5298ceac805bd3cbb565e92c520cf376c2d8c50ed8dd1380f6b70683a7e8bfd
 ```
 
 The bridge publishes:
@@ -225,10 +225,10 @@ cat /data/scheiber-gx/status.json
 sha256sum /data/scheiber-gx/bridge.py
 ```
 
-Expected installed SHA for bridge 5.4.2:
+Expected installed SHA for bridge 5.10.3:
 
 ```text
-6c25ce4b095385217564fc6bf6fdc843dfefd835993d643843811e7f0f737097
+a5298ceac805bd3cbb565e92c520cf376c2d8c50ed8dd1380f6b70683a7e8bfd
 ```
 
 Useful service commands:
@@ -345,7 +345,7 @@ Scheiber has two useful stopped milestones:
 
 On the tested installation, `OFF_IDLE` can arrive roughly one minute after the engine reaches 0 Hz. A START sent during that interval was transmitted but ignored by Scheiber. Starting again after `OFF_IDLE` succeeded.
 
-Bridge 5.4.2 does **not** queue an early START. Wait for `OFF_IDLE` before requesting a new start.
+Bridge 5.10.3 does **not** queue an early START. Wait for `OFF_IDLE` before requesting a new start.
 
 ## Native Victron timed runs
 
@@ -430,8 +430,8 @@ Confirmed frame `0x02040580` contains big-endian `uint16` percentages:
 | Bytes | Tank | Vessel capacity |
 |---|---|---:|
 | 0-1 | Fresh water | 600 L |
-| 2-3 | Diesel tank 1 | 500 L |
-| 4-5 | Diesel tank 2 | 500 L |
+| 2-3 | Diesel tank 1 | 520 L |
+| 4-5 | Diesel tank 2 | 520 L |
 
 Published services:
 
@@ -455,7 +455,7 @@ Therefore:
 
 ```text
 600 L -> /Capacity 0.600
-500 L -> /Capacity 0.500
+520 L -> /Capacity 0.520
 ```
 
 For example, 74% of a 600 L fresh-water tank is:

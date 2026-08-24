@@ -8,8 +8,8 @@
   },
   "tanks": {
     "water_l": 600.0,
-    "diesel_1_l": 500.0,
-    "diesel_2_l": 500.0,
+    "diesel_1_l": 520.0,
+    "diesel_2_l": 520.0,
     "victron_dbus_volume_unit": "m3"
   },
   "battery_inventory": {

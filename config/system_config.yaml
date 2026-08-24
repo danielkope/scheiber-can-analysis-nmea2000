@@ -7,8 +7,8 @@ project:
 
 tanks:
   water_l: 600
-  diesel_1_l: 500
-  diesel_2_l: 500
+  diesel_1_l: 520
+  diesel_2_l: 520
 
 battery_inventory:
   house_batteries: 6

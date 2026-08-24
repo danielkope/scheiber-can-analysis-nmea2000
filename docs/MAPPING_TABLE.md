@@ -10,8 +10,8 @@
 | `0x02040580` | 2-3 | Diesel tank 1 level | `uint16` BE | x1 % | confirmed |
 | `0x02040580` | 4-5 | Diesel tank 2 level | `uint16` BE | x1 % | confirmed |
 | derived | n/a | Fresh-water remaining | derived | 600 L x level/100 | confirmed capacity + confirmed level |
-| derived | n/a | Diesel 1 remaining | derived | 500 L x level/100 | confirmed capacity + confirmed level |
-| derived | n/a | Diesel 2 remaining | derived | 500 L x level/100 | confirmed capacity + confirmed level |
+| derived | n/a | Diesel 1 remaining | derived | 520 L x level/100 | confirmed capacity + confirmed level |
+| derived | n/a | Diesel 2 remaining | derived | 520 L x level/100 | confirmed capacity + confirmed level |
 | `0x02420B90` | 0 | AC-panel requested source | `uint8 enum` | `01=OFF,02=SHORE,04=GENERATOR` | confirmed semantics; bridge never transmits |
 | `0x02400B90` | 0 | AC-panel applied source | `uint8 enum` | same | confirmed; bridge receive-only |
 | `0x02420B88` | 0 | House-panel requested source | `uint8 enum` | same | confirmed semantics; bridge never transmits |
@@ -85,4 +85,4 @@ The bridge consumes applied source state and panel voltage only. It intentionall
 0x02440B88   generator feedback/state
 ```
 
-Bridge v5.10.2 transmits only the live-validated generator START/STOP and switch momentary-actuation commands. It also sends one payload-free RTR state query for each applied AC-source ID (`0x02400B88` / `0x02400B90`) when SocketCAN connects; these queries return the current panel selection and are not retried automatically. No automatic control-command retries are sent.
+Bridge v5.10.3 transmits only the live-validated generator START/STOP and switch momentary-actuation commands. It also sends one payload-free RTR state query for each applied AC-source ID (`0x02400B88` / `0x02400B90`) when SocketCAN connects; these queries return the current panel selection and are not retried automatically. No automatic control-command retries are sent.

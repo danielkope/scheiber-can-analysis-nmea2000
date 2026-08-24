@@ -5,7 +5,7 @@ import unittest
 
 
 EXPECTED_SHA256 = (
-    "83b555c1ed77cf60bf38b441e3e04c088d1c6ae74089a4f99b638492782908d4"
+    "a5298ceac805bd3cbb565e92c520cf376c2d8c50ed8dd1380f6b70683a7e8bfd"
 )
 
 
@@ -30,7 +30,14 @@ class TestCerboBridgeSource(unittest.TestCase):
     def test_canonical_source_version(self):
         source_path = Path(__file__).resolve().parent.parent / "cerbo" / "bridge.py"
         content = source_path.read_text(encoding="utf-8")
-        self.assertIn('BRIDGE_VERSION = "5.10.2"', content)
+        self.assertIn('BRIDGE_VERSION = "5.10.3"', content)
+
+    def test_vessel_tank_capacities(self):
+        source_path = Path(__file__).resolve().parent.parent / "cerbo" / "bridge.py"
+        content = source_path.read_text(encoding="utf-8")
+        self.assertIn("FRESH_WATER_CAPACITY_L = 600.0", content)
+        self.assertIn("DIESEL1_CAPACITY_L = 520.0", content)
+        self.assertIn("DIESEL2_CAPACITY_L = 520.0", content)
         self.assertIn('None if capacity_l is None else float(capacity_l) / 1000.0', content)
         self.assertIn('"capacity_m3": svc["/Capacity"]', content)
         self.assertIn('"remaining_m3": svc["/Remaining"]', content)

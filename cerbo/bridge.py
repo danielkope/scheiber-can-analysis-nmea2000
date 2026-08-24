@@ -3,7 +3,7 @@
 """
 Scheiber CAN <-> Victron connected-genset bridge
 
-Version 5.10.2
+Version 5.10.3
 
 Design rules:
   * /Start is COMMAND state owned by Victron's generator manager.
@@ -89,7 +89,7 @@ SERVICE_NAME = "com.victronenergy.genset.scheiber"
 DEVICE_INSTANCE = 40
 PRODUCT_ID = 0xFFFF
 PRODUCT_NAME = "Scheiber Generator"
-BRIDGE_VERSION = "5.10.2"
+BRIDGE_VERSION = "5.10.3"
 
 # Synthetic, receive-only AC-system service used to describe the vessel's
 # physical House source selector to Venus OS.  Venus otherwise sees the Shore
@@ -199,8 +199,8 @@ TANK_LEVEL_ID = 0x02040580
 # in litres for readability. Victron tank D-Bus /Capacity and /Remaining use m3,
 # so setup_tank_services() converts litres to cubic metres at publication.
 FRESH_WATER_CAPACITY_L = 600.0
-DIESEL1_CAPACITY_L = 500.0
-DIESEL2_CAPACITY_L = 500.0
+DIESEL1_CAPACITY_L = 520.0
+DIESEL2_CAPACITY_L = 520.0
 
 TANK_DEFS = (
     # key, service suffix, device instance, custom name, FluidType,
