@@ -136,8 +136,11 @@ def decode_frame(frame: CandumpFrame, start_ts: float, capacities: Mapping[str, 
                           unit="A (guess)", datatype="derived float", endian="n/a", scale="0.1", offset="-0x4E00",
                           confidence="low-medium", status="guess", notes="Convenience hypothesis only; not yet calibration-grade."))
         out.append(record(frame, start_ts, category="house_battery", name=f"{node}_field3_raw", value=field3,
-                          unit="% SoC guess or degF alternative", datatype="uint16", endian="little", confidence="low-medium", status="guess",
-                          notes="Observed stable 72-74. Packet structure favors SoC; temperature in degF remains a credible alternative."))
+                          unit="raw temperature code", datatype="uint16", endian="little", confidence="high", status="confirmed",
+                          notes="Follow-on live validation established raw - 40 as degrees Celsius."))
+        out.append(record(frame, start_ts, category="house_battery", name=f"{node}_temperature", value=field3 - 40,
+                          unit="degC", datatype="derived float", endian="n/a", scale="1", offset="-40",
+                          confidence="high", status="confirmed", notes="Raw 71 matched the Scheiber panel's 31 degC reading."))
         return out
 
     suffix = cid & 0xFFFF

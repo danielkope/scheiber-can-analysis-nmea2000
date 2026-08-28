@@ -14,16 +14,21 @@
   },
   "battery_inventory": {
     "house_batteries": 6,
+    "house_battery_capacity_ah_each": 280,
+    "house_battery_previous_capacity_ah_each": 140,
+    "scheiber_ibs_configured_capacity_ah_each": 140,
+    "scheiber_ibs_capacity_status": "stale after upgrade; all six 0x061A/061E/0622/0626/062A/062E configuration frames report uint16LE 140 Ah",
     "engine_start_batteries": {
       "port": 1,
       "starboard": 1
     },
     "generator_start_batteries": 1,
     "total_batteries": 9,
-    "house_soc_field": "bytes 4-5 uint16 little-endian x1 percent; confirmed for this installation",
+    "house_soc_field": "companion byte 0 coarse percent; companion bytes 2/3 available/configured Ah ratio; confirmed against panel",
+    "house_temperature_field": "primary bytes 4-5 uint16 little-endian minus 40 degrees Celsius; confirmed against panel",
     "engine_candidate_ids": [
-      "0x06140580",
-      "0x06180580"
+      "0x00501008",
+      "0x00561008"
     ]
   },
   "charger_inventory": {
@@ -54,8 +59,8 @@
     "cranking_rejection": "sustained time window prevents cranking voltage dips from raising false alarms"
   },
   "cerbo_bridge": {
-    "version": "5.10.2",
-    "sha256": "83b555c1ed77cf60bf38b441e3e04c088d1c6ae74089a4f99b638492782908d4",
+    "version": "5.10.4",
+    "sha256": "d7dd3ef2486e084ff66f2e610ca50b32c0a9b181dcf808b115be235cfb6973d6",
     "field_tested_v5_4_1_source_sha256": "b7acb294467147a50166ac1468fe64de37c8a0facca920f3d0e8f2f89ee5a5c1",
     "default_can_interface": "can0",
     "service": "com.victronenergy.genset.scheiber",

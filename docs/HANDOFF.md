@@ -29,15 +29,15 @@ persistent app /data/scheiber-gx
 Bridge:
 
 ```text
-version 5.10.3
+version 5.10.4
 canonical source cerbo/bridge.py
 D-Bus service com.victronenergy.genset.scheiber
 Victron manager com.victronenergy.generator.startstop1
-SHA-256 a5298ceac805bd3cbb565e92c520cf376c2d8c50ed8dd1380f6b70683a7e8bfd
+SHA-256 d7dd3ef2486e084ff66f2e610ca50b32c0a9b181dcf808b115be235cfb6973d6
 field-tested v5.4.1 source SHA-256 b7acb294467147a50166ac1468fe64de37c8a0facca920f3d0e8f2f89ee5a5c1
 ```
 
-Version 5.10.3 publishes the corrected vessel capacities of 600 L fresh water and 520 L for each diesel tank. The repository stores the complete production Python source directly; there is no encoded source, assembler, or install-time source patching.
+Version 5.10.4 publishes the corrected vessel capacities of 600 L fresh water and 520 L for each diesel tank and the corrected Scheiber house-battery temperature. The repository stores the complete production Python source directly; there is no encoded source, assembler, or install-time source patching.
 
 Installation and debugging are in `docs/CERBO_GX_INTEGRATION.md`; the installer is `cerbo/install.sh`. Fresh installation and update both use that same direct-from-repository installer.
 
@@ -133,21 +133,49 @@ The custom `scheiber-n2k` service pauses its own transmissions on SocketCAN erro
 
 ### House batteries
 
-Six IDs:
+Six paired IBS streams:
 
 ```text
-06020580 06060580 060A0580 060E0580 06120580 06160580
+primary     companion
+06020580    06040580
+06060580    06080580
+060A0580    060C0580
+060E0580    06100580
+06120580    06140580
+06160580    06180580
 ```
 
-- bytes 0-1 LE x0.01 V: confirmed;
-- bytes 2-3 `(raw-0x4E00)*0.1 A`: sign/offset strong, scale candidate;
-- bytes 4-5 LE x1 %: SoC confirmed for this installation.
+- primary bytes 0-1 LE x0.01 V: confirmed;
+- primary bytes 2-3 `(raw-0x4E00)*0.1 A`: sign/offset strong, scale candidate;
+- primary bytes 4-5 LE minus 40: temperature in degrees Celsius, confirmed;
+- companion byte 0: coarse SoC percent, confirmed;
+- companion bytes 2/3: remaining Ah / configured C/20 capacity Ah, confirmed.
+
+The live `0612/0614` pair matched House Battery 1 at both 58% and 59%, and its
+temperature matched 31 degrees Celsius. The detailed evidence and the supported
+capacity configuration workflow are in `docs/SCHEIBER_BATTERY_TELEMETRY.md`.
+
+The physical installation was upgraded from six 140 Ah house batteries/banks
+to six 280 Ah units, but all six IBS configuration frames still report 140 Ah.
+The OEM display exposes alarm settings only, not the generic Battery Viewer
+capacity menu. Supported reconfiguration likely requires Scheiber MULTICOM,
+the installer configuration, or another supported Scheiber configuration
+interface. The published IBS capacity limit is 249/250 Ah, so 280 Ah support
+must be confirmed before changing anything.
+
+Bridge v5.10.4 publishes primary bytes 4-5 at `/Dc/0/Temperature` using the
+confirmed minus-40 Celsius offset and leaves per-IBS `/Soc` unavailable. It
+does not yet consume the companion messages, whose 140 Ah configuration is
+stale after the battery upgrade.
 
 Keep the existing SmartShunt explicitly selected as the GX system battery. The bridge intentionally refuses to register extra battery services while the selection is `default`.
 
 ### Engine batteries
 
-`06140580` and `06180580` are experimental A/B channels. Current voltage scale 0.00053 V/count is plausible but still requires one-engine-at-a-time crank validation and port/starboard assignment.
+Do not use `06140580` or `06180580` as engine-battery channels: they are the
+capacity/status companions for house IBS sensors 5 and 6. Engine-starter
+voltage candidates come from the 60 A charger family and retain the validation
+requirements described in the integration guide.
 
 ### Generator starter
 
@@ -174,7 +202,7 @@ selector on Overview.
 1. Post-stop queued START until `OFF_IDLE`.
 2. Labelled HVAC/air-conditioning CAN capture now that the units can be operated one at a time.
 3. Engine A/B physical identity and scale validation.
-4. Physical house-battery 1-6 ordering.
+4. Physical assignment of the remaining five house IBS pairs; the `0612/0614` pair is confirmed as the observed House Battery 1 page.
 5. Additional NMEA 2000 telemetry, starting with generator-starter voltage. Do not publish candidate house current or experimental engine-battery data as authoritative values.
 
 ## Service/debug commands

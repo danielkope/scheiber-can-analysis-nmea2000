@@ -3,7 +3,7 @@
 """
 Scheiber CAN <-> Victron connected-genset bridge
 
-Version 5.10.3
+Version 5.10.4
 
 Design rules:
   * /Start is COMMAND state owned by Victron's generator manager.
@@ -21,7 +21,9 @@ Design rules:
   * Battery telemetry: six house-bank IBS channels plus confirmed
     Starboard and Port engine-battery voltage channels (60A charger B1/B3)
     and the generator starter battery (25A charger).
-  * House-bank voltage and SoC decodes are confirmed for this installation.
+  * House-bank voltage and Celsius temperature decodes are confirmed for this
+    installation. Per-IBS SoC remains unavailable because its companion frames
+    are not consumed and their configured capacity is stale after a battery upgrade.
     House-bank current sign/offset are strong; the x0.1 A scale remains a candidate.
   * Engine starter battery voltages (Starboard 12.6V, Port 12.8V) are confirmed
     via the 60A multi-output charger telemetry (0x00501008 / 0x00561008 x 0.1V).
@@ -89,7 +91,7 @@ SERVICE_NAME = "com.victronenergy.genset.scheiber"
 DEVICE_INSTANCE = 40
 PRODUCT_ID = 0xFFFF
 PRODUCT_NAME = "Scheiber Generator"
-BRIDGE_VERSION = "5.10.3"
+BRIDGE_VERSION = "5.10.4"
 
 # Synthetic, receive-only AC-system service used to describe the vessel's
 # physical House source selector to Venus OS.  Venus otherwise sees the Shore
@@ -164,7 +166,7 @@ GEN_STARTER_ID = 0x00501020
 # Six established house-bank IBS-like battery frames.
 # bytes 0..1: uint16 LE x 0.01 V  -- CONFIRMED
 # bytes 2..3: uint16 LE, offset 0x4E00, x 0.1 A -- CANDIDATE
-# bytes 4..5: uint16 LE, x 1 % SoC -- CONFIRMED for this installation
+# bytes 4..5: uint16 LE, raw - 40 degC -- CONFIRMED against panel
 HOUSE_BATTERY_IDS = (
     0x06020580,
     0x06060580,
@@ -176,6 +178,7 @@ HOUSE_BATTERY_IDS = (
 HOUSE_CURRENT_ZERO = 0x4E00
 HOUSE_CURRENT_SCALE = 0.1
 HOUSE_VOLTAGE_SCALE = 0.01
+HOUSE_TEMPERATURE_OFFSET_C = -40.0
 
 # 60A Multi-Output Charger Telemetry (Starboard starter B1, House B2, Port starter B3)
 # bytes 0..1: uint16 LE x 0.1 V -> B1: Starboard Engine Starter
@@ -527,6 +530,7 @@ class Bridge:
                     "name": str(svc["/CustomName"]),
                     "voltage_v": svc["/Dc/0/Voltage"],
                     "current_a": svc["/Dc/0/Current"],
+                    "temperature_c": svc["/Dc/0/Temperature"],
                     "soc_percent": svc["/Soc"],
                     "power_w": svc["/Dc/0/Power"],
                     "can_id": svc["/Scheiber/CanId"],
@@ -908,7 +912,9 @@ class Bridge:
     def setup_battery_services(self):
         """Create native Victron battery telemetry services.
 
-        House-bank voltage and SoC are confirmed for this installation.
+        House-bank voltage and temperature are confirmed for this installation.
+        SoC is carried by adjacent companion frames that are not yet consumed;
+        never publish the primary temperature word as SoC.
         House-bank current sign/offset are strong; the x0.1 A scale remains
         a candidate and is intentionally kept easy to change.
 
@@ -996,6 +1002,13 @@ class Bridge:
                 ),
             )
             svc.add_path(
+                "/Dc/0/Temperature",
+                None,
+                gettextcallback=lambda p, v: (
+                    "---" if v is None else "{:.1f} C".format(float(v))
+                ),
+            )
+            svc.add_path(
                 "/Soc",
                 None,
                 gettextcallback=lambda p, v: (
@@ -1011,7 +1024,7 @@ class Bridge:
                 decode = (
                     "V=LE16*0.01 confirmed; "
                     "I=(LE16-0x4E00)*0.1 candidate; "
-                    "SoC=LE16% confirmed"
+                    "T=LE16-40 degC confirmed; SoC unavailable"
                 )
             elif mode == "engine_starboard":
                 decode = "V=LE16[0..1]*0.1 confirmed (60A charger B1 Starboard starter)"
@@ -1174,6 +1187,7 @@ class Bridge:
         key,
         voltage=_UNSET,
         current=_UNSET,
+        temperature=_UNSET,
         soc=_UNSET,
         raw_words=None,
     ):
@@ -1188,6 +1202,10 @@ class Bridge:
         if current is not _UNSET:
             svc["/Dc/0/Current"] = (
                 None if current is None else float(current)
+            )
+        if temperature is not _UNSET:
+            svc["/Dc/0/Temperature"] = (
+                None if temperature is None else float(temperature)
             )
         if soc is not _UNSET:
             svc["/Soc"] = None if soc is None else float(soc)
@@ -1213,6 +1231,7 @@ class Bridge:
         svc["/Dc/0/Voltage"] = None
         svc["/Dc/0/Current"] = None
         svc["/Dc/0/Power"] = None
+        svc["/Dc/0/Temperature"] = None
         svc["/Soc"] = None
 
     def update_smart_starter_battery_alarm(self, key, voltage):
@@ -2758,11 +2777,11 @@ class Bridge:
             key = HOUSE_KEY_BY_CAN[can_id]
             raw_v = data[0] | (data[1] << 8)
             raw_i = data[2] | (data[3] << 8)
-            raw_soc = data[4] | (data[5] << 8)
+            raw_temperature = data[4] | (data[5] << 8)
 
             voltage = raw_v * HOUSE_VOLTAGE_SCALE
             current = (raw_i - HOUSE_CURRENT_ZERO) * HOUSE_CURRENT_SCALE
-            soc = float(raw_soc) if 0 <= raw_soc <= 100 else None
+            temperature = raw_temperature + HOUSE_TEMPERATURE_OFFSET_C
 
             voltage_out = round(voltage, 2) if 5.0 <= voltage <= 18.5 else None
             current_out = (
@@ -2770,13 +2789,19 @@ class Bridge:
                 if -500.0 <= current <= 500.0
                 else None
             )
+            temperature_out = (
+                round(temperature, 1)
+                if -40.0 <= temperature <= 115.0
+                else None
+            )
 
             self.update_battery_service(
                 key,
                 voltage=voltage_out,
                 current=current_out,
-                soc=soc,
-                raw_words=[raw_v, raw_i, raw_soc],
+                temperature=temperature_out,
+                soc=None,
+                raw_words=[raw_v, raw_i, raw_temperature],
             )
             return
 
@@ -2974,7 +2999,7 @@ class Bridge:
 
         # Battery telemetry is sample-and-hold.
         #
-        # Do NOT invalidate /Dc/0/Voltage, /Dc/0/Current, or /Soc simply
+        # Do NOT invalidate voltage, current, or temperature simply
         # because a sensor has not repeated its frame recently. Scheiber
         # battery frames can be sparse / change-driven, and blanking them
         # makes the Venus UI devices disappear and reappear.

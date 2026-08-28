@@ -12,6 +12,12 @@ tanks:
 
 battery_inventory:
   house_batteries: 6
+  house_battery_capacity_ah_each: 280
+  house_battery_previous_capacity_ah_each: 140
+  scheiber_ibs_configured_capacity_ah_each: 140
+  scheiber_ibs_capacity_status: stale after upgrade; all six IBS configuration frames still report 140 Ah
+  house_soc_field: companion byte 0 coarse percent; companion bytes 2/3 available/configured Ah ratio
+  house_temperature_field: primary bytes 4-5 uint16 little-endian minus 40 degrees Celsius
   engine_start_batteries:
     port: 1
     starboard: 1

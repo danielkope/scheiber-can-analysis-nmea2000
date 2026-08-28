@@ -3,7 +3,7 @@
 | **Line** | **t (s)** | **Raw frame**             | **Interpretation**                                                                |
 |----------|-----------|---------------------------|-----------------------------------------------------------------------------------|
 | 72       | 4.212     | 02040580#0054003F004F0001 | Tank frame: 0x0054=84% water, 0x003F=63% diesel 1, 0x004F=79% diesel 2.           |
-| 93       | 5.252     | 06020580#35050A4E4800     | House-battery candidate: 0x0535 LE=1333 -> 13.33 V; current code +10; field3=72. |
+| 93       | 5.252     | 06020580#35050A4E4800     | House-battery candidate: 0x0535 LE=1333 -> 13.33 V; current code +10; temperature raw 72 -> 32 degrees Celsius. |
 | 1        | 0.000     | 00561010#84000A000C282CFF | Charger 1010 signature: dynamic words plus 0x0C=12 and 0x28=40 candidate rating.  |
 | 25       | 1.464     | 00561008#850080000C3C2CFF | Charger 1008 signature: 0x0C=12 and 0x3C=60 candidate rating.                     |
 | 928      | 52.062    | 00561020#000006000C19FAFF | Charger 1020 signature: 0x0C=12 and 0x19=25 candidate rating.                     |
@@ -30,4 +30,3 @@
 | 1797     | 93.648    | 00501008#8700D1003809FFFF | Charger telemetry hypothesis: 13.5 V DC, 20.9 A, 236.0 V AC, 0xFFFF unavailable.  |
 
 The full raw log is included in data/raw. Selected frames are copied to data/examples/selected_frames.log. Derived CSVs retain source line numbers so every conclusion can be traced back to the original capture.
-

@@ -34,7 +34,7 @@ Scheiber and NMEA 2000 are not directly protocol-compatible. A gateway must deco
 | Water / diesel levels and capacities | 127505 Fluid Level                 | native Venus Water 0, Fuel 0, and Fuel 1; no custom duplicate | live via Venus NMEA 2000-out                |
 | Six house battery voltages           | 127508 Battery Status              | battery 0-5                                 | voltage ready                              |
 | Port/starboard/generator batteries   | 127508 Battery Status              | battery 6-8                                 | source IDs unresolved                      |
-| SoC / remaining capacity             | 127506 DC Detailed Status          | same battery instances                      | await field-3 proof                        |
+| SoC / remaining capacity             | 127506 DC Detailed Status          | same battery instances                      | companion fields confirmed; implementation pending |
 | Charger operating/configuration      | 127507 / 127510                    | charger 0-2                                 | families identified; state bits incomplete |
 | AC input/output quantities           | 127503 / 127504; optionally 127747 | panel/source instances                      | voltage/frequency mostly ready             |
 | Panel source states                  | 127501 Binary Switch Bank Status   | three mutually exclusive channels per panel | status possible                            |

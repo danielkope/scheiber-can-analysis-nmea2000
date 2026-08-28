@@ -39,11 +39,15 @@ Then calibrate current:
 3. Regress measured current against `u16LE(bytes 2-3) - 0x4E00`.
 4. Verify sign under charging and discharging.
 
-Distinguish field 3:
+The former field-3 test is complete: primary bytes 4-5 are temperature encoded
+as `uint16LE - 40 degrees Celsius`, while SoC and capacity are carried in the
+adjacent companion frames. Remaining battery work is:
 
-- Let SoC change over several hours while temperature remains stable.
-- Separately warm one sensor slightly and safely while SoC is stable.
-- The field that follows the manipulated variable determines whether 72-74 is SoC, degF temperature, or another quantity.
+- map the other five primary/companion pairs to their physical batteries or
+  battery parks using simultaneous panel readings;
+- verify whether companion byte 1 is SoH by observing a non-100-percent case;
+- preserve each IBS's C/20 capacity setting and document which sensors share a
+  pictogram to form a parallel battery park.
 
 ## C. Port, starboard, and generator-start batteries
 

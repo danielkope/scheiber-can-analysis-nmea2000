@@ -57,7 +57,7 @@ Frequency must remain context-gated: panel source changes also cause `0x005A1020
 | 4 | Verify charger nameplates and independently disable one charger at a time | Confirm 60 A / 40 A / 25 A node assignments and physical role |
 | 5 | Apply known small load to each house battery one at a time | Assign six physical batteries to six CAN IDs |
 | 6 | Clamp-meter stepped charge/discharge current | Calibrate `0x4E00`-offset current field |
-| 7 | Long discharge plus separate temperature perturbation | Distinguish SoC from temperature in field 3 |
+| 7 | Completed 2026-08-28: simultaneous panel/CAN comparison | Primary field 3 is temperature (`raw-40` degrees Celsius); companion fields carry SoC and capacity |
 | 8 | Load/start port, starboard, and generator batteries separately | Locate the three starter-battery streams |
 | 9 | Refill/drain known tank volumes | Confirm linear percent-to-litre calibration and fourth word |
 

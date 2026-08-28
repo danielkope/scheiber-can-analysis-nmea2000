@@ -115,6 +115,7 @@ class DecoderTests(unittest.TestCase):
         self.assertEqual(values["house_battery_candidate_1_current_code"], 10)
         self.assertEqual(values["house_battery_candidate_1_current_guess"], 1.0)
         self.assertEqual(values["house_battery_candidate_1_field3_raw"], 72)
+        self.assertEqual(values["house_battery_candidate_1_temperature"], 32)
 
     def test_charger_telemetry(self):
         values = self.values(0x00501008, "8700D1003809FFFF")

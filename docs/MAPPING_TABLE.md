@@ -31,14 +31,23 @@
 | `0x02140898` | 0 | Shared AC ramp transition | `uint8 enum` | `03=Ramp-up, 02=Ramp-down` | observed transition direction; not sufficient to infer MasterVolt ON/OFF state |
 | `0x02141808` | 0-7 | Multibloc V8 Relay Active Status | `bitfield` | 15 channels | confirmed; published as native Victron switch service |
 | `0x02140808` | 0-7 | Multibloc V8 Relay Mode / Key Feedback | `bitfield` | 15 channels | confirmed; bidirectional switch control |
-| six `0x060x0580` IDs | 0-1 | House battery voltage | `uint16` LE | x0.01 V | confirmed |
-| six `0x060x0580` IDs | 4-5 | House battery SoC | `uint16` LE | x1 % | confirmed for this installation |
+| six primary house IBS IDs | 0-1 | House battery voltage | `uint16` LE | x0.01 V | confirmed |
+| six primary house IBS IDs | 2-3 | House battery current | offset `uint16` LE | `(raw-0x4E00) * 0.1 A` candidate | zero/sign strong; scale pending calibration |
+| six primary house IBS IDs | 4-5 | House battery temperature | `uint16` LE | raw minus 40 degrees Celsius | confirmed against panel |
+| six companion house IBS IDs | 0 | House battery coarse SoC | `uint8` | x1 % | confirmed against panel |
+| six companion house IBS IDs | 2 | Remaining/available capacity | `uint8` | x1 Ah | high; ratio matches displayed SoC |
+| six companion house IBS IDs | 3 | Configured C/20 capacity | `uint8` | x1 Ah | high; 140 Ah live and panel-configurable |
 
 House-battery IDs:
 
 ```text
-0x06020580  0x06060580  0x060A0580
-0x060E0580  0x06120580  0x06160580
+primary       companion
+0x06020580    0x06040580
+0x06060580    0x06080580
+0x060A0580    0x060C0580
+0x060E0580    0x06100580
+0x06120580    0x06140580
+0x06160580    0x06180580
 ```
 
 ## Smart Starter Battery Low-Voltage Alarm Policy
@@ -85,4 +94,4 @@ The bridge consumes applied source state and panel voltage only. It intentionall
 0x02440B88   generator feedback/state
 ```
 
-Bridge v5.10.3 transmits only the live-validated generator START/STOP and switch momentary-actuation commands. It also sends one payload-free RTR state query for each applied AC-source ID (`0x02400B88` / `0x02400B90`) when SocketCAN connects; these queries return the current panel selection and are not retried automatically. No automatic control-command retries are sent.
+Bridge v5.10.4 transmits only the live-validated generator START/STOP and switch momentary-actuation commands. It also sends one payload-free RTR state query for each applied AC-source ID (`0x02400B88` / `0x02400B90`) when SocketCAN connects; these queries return the current panel selection and are not retried automatically. No automatic control-command retries are sent.

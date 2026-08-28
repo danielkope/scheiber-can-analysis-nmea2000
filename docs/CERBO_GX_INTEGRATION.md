@@ -19,8 +19,8 @@ Canonical runtime source:
 
 ```text
 cerbo/bridge.py
-version 5.10.3
-SHA-256 a5298ceac805bd3cbb565e92c520cf376c2d8c50ed8dd1380f6b70683a7e8bfd
+version 5.10.4
+SHA-256 d7dd3ef2486e084ff66f2e610ca50b32c0a9b181dcf808b115be235cfb6973d6
 ```
 
 The bridge publishes:
@@ -225,10 +225,10 @@ cat /data/scheiber-gx/status.json
 sha256sum /data/scheiber-gx/bridge.py
 ```
 
-Expected installed SHA for bridge 5.10.3:
+Expected installed SHA for bridge 5.10.4:
 
 ```text
-a5298ceac805bd3cbb565e92c520cf376c2d8c50ed8dd1380f6b70683a7e8bfd
+d7dd3ef2486e084ff66f2e610ca50b32c0a9b181dcf808b115be235cfb6973d6
 ```
 
 Useful service commands:
@@ -345,7 +345,7 @@ Scheiber has two useful stopped milestones:
 
 On the tested installation, `OFF_IDLE` can arrive roughly one minute after the engine reaches 0 Hz. A START sent during that interval was transmitted but ignored by Scheiber. Starting again after `OFF_IDLE` succeeded.
 
-Bridge 5.10.3 does **not** queue an early START. Wait for `OFF_IDLE` before requesting a new start.
+Bridge 5.10.4 does **not** queue an early START. Wait for `OFF_IDLE` before requesting a new start.
 
 ## Native Victron timed runs
 
@@ -488,17 +488,44 @@ The tank service text formatter converts m3 back to litres for human-readable di
 
 ### Six house batteries
 
+Each primary frame has a companion capacity/status frame:
+
 ```text
-06020580 06060580 060A0580 060E0580 06120580 06160580
+06020580 + 06040580
+06060580 + 06080580
+060A0580 + 060C0580
+060E0580 + 06100580
+06120580 + 06140580
+06160580 + 06180580
 ```
 
-Per frame:
+Primary frame:
 
 | Bytes | Decode | Confidence |
 |---|---|---|
 | 0-1 | LE16 x0.01 V | confirmed |
 | 2-3 | `(LE16 - 0x4E00) * 0.1 A` | sign/offset strong; scale candidate |
-| 4-5 | LE16 x1 % SoC | confirmed for this installation |
+| 4-5 | LE16 minus 40 degrees Celsius | confirmed against a simultaneous 31-degree panel reading |
+
+Companion frame:
+
+| Byte | Decode | Confidence |
+|---|---|---|
+| 0 | coarse SoC percent | confirmed |
+| 1 | likely SoH percent | candidate |
+| 2 | remaining/available Ah | high |
+| 3 | configured C/20 capacity Ah | high |
+| 4-5 | configuration/status | unresolved |
+
+`06140580#3A64528C0AF1` yielded 82 / 140 Ah = 58.57%, matching
+the panel's 59% display. See `docs/SCHEIBER_BATTERY_TELEMETRY.md`.
+
+> [!WARNING]
+> Bridge v5.10.4 subscribes to the primary messages, publishes the confirmed
+> Celsius value at `/Dc/0/Temperature`, and leaves per-IBS `/Soc` unavailable.
+> The companion SoC messages are not yet consumed, and their 140 Ah IBS models
+> are stale after the physical upgrade to 280 Ah. The explicitly selected
+> SmartShunt remains the authoritative system battery.
 
 ### Engine & Generator starter batteries
 

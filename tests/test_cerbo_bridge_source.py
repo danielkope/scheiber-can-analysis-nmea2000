@@ -5,7 +5,7 @@ import unittest
 
 
 EXPECTED_SHA256 = (
-    "a5298ceac805bd3cbb565e92c520cf376c2d8c50ed8dd1380f6b70683a7e8bfd"
+    "d7dd3ef2486e084ff66f2e610ca50b32c0a9b181dcf808b115be235cfb6973d6"
 )
 
 
@@ -30,7 +30,7 @@ class TestCerboBridgeSource(unittest.TestCase):
     def test_canonical_source_version(self):
         source_path = Path(__file__).resolve().parent.parent / "cerbo" / "bridge.py"
         content = source_path.read_text(encoding="utf-8")
-        self.assertIn('BRIDGE_VERSION = "5.10.3"', content)
+        self.assertIn('BRIDGE_VERSION = "5.10.4"', content)
 
     def test_vessel_tank_capacities(self):
         source_path = Path(__file__).resolve().parent.parent / "cerbo" / "bridge.py"
@@ -48,6 +48,12 @@ class TestCerboBridgeSource(unittest.TestCase):
         self.assertIn('STARTER_VOLTAGE_HYSTERESIS = 0.3', content)
         self.assertIn('STARTER_ALARM_HOLD_SECONDS = 15.0', content)
         self.assertIn('/StarterVoltageAlarm', content)
+        self.assertIn('HOUSE_TEMPERATURE_OFFSET_C = -40.0', content)
+        self.assertIn('svc.add_path(\n                "/Dc/0/Temperature"', content)
+        self.assertIn('temperature = raw_temperature + HOUSE_TEMPERATURE_OFFSET_C', content)
+        self.assertIn('temperature=temperature_out', content)
+        self.assertIn('soc=None', content)
+        self.assertNotIn('soc = float(raw_soc)', content)
         self.assertIn('update_smart_starter_battery_alarm', content)
         self.assertIn('def request_applied_source_state(self):', content)
         self.assertIn('can_id | CAN_EFF_FLAG | CAN_RTR_FLAG', content)

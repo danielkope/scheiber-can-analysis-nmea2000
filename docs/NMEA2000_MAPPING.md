@@ -38,7 +38,8 @@ For the three tanks, do **not** add a second Signal K -> NMEA 2000 publisher. Na
 | Diesel tank 2 level + 520 L capacity | 127505 Fluid Level | instance **1**, Fuel | live on Zeus3 |
 | Generator starter battery voltage | 127508 Battery Status | assign unused battery instance if intentionally exported | recommended next; source field strong |
 | Six house battery voltages | 127508 Battery Status | deliberate unique instances | voltage confirmed; optional |
-| Six house battery SoC values | 127506 DC Detailed Status | same house-battery instances | SoC confirmed for this installation; optional |
+| Six house battery SoC values | 127506 DC Detailed Status | same house-battery instances | companion byte 0 / capacity ratio confirmed; bridge implementation pending correction |
+| Six house battery temperatures | 127508 Battery Status | same instances | primary LE16 minus 40 degrees Celsius confirmed; live on Victron D-Bus in bridge v5.10.4 |
 | Six house battery currents | 127508 Battery Status | same instances | **defer**; x0.1 A scale remains candidate |
 | Engine start battery A/B voltage | 127508 Battery Status | assign after port/starboard validation | **defer**; identity/scale experimental |
 | Charger status | 127507 Charger Status | charger instances TBD | candidate; state bits incomplete |

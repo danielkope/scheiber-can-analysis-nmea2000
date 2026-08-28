@@ -114,10 +114,10 @@ cerbo/install.sh                    transactional installer/updater
 cerbo/uninstall.sh                  disables both services
 ```
 
-The telemetry bridge is version `5.10.3`, with canonical SHA-256:
+The telemetry bridge is version `5.10.4`, with canonical SHA-256:
 
 ```text
-a5298ceac805bd3cbb565e92c520cf376c2d8c50ed8dd1380f6b70683a7e8bfd
+d7dd3ef2486e084ff66f2e610ca50b32c0a9b181dcf808b115be235cfb6973d6
 ```
 
 ## Fresh installation or update with curl

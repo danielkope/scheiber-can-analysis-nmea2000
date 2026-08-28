@@ -23,8 +23,8 @@ The historical analyzer does not transmit Scheiber control frames. The optional 
 
 | Item | Count / capacity | Current identification status |
 |---|---:|---|
-| House batteries | 6 | Six individual CAN streams identified; voltage and SoC semantics established, physical battery 1-6 assignment pending |
-| Engine start batteries | 2 | Two experimental streams (`0x06140580`, `0x06180580`); port/starboard identity and voltage scale still require crank validation |
+| House batteries | 6 x 280 Ah | Upgraded from 6 x 140 Ah; all six IBS configurations still report 140 Ah. Paired voltage/temperature/SoC/capacity streams identified; the `0x0612/0x0614` pair is confirmed against the House Battery 1 panel page |
+| Engine start batteries | 2 | Port/starboard voltage candidates are sourced from the 60 A charger family; physical validation remains installation-specific |
 | Generator start battery | 1 | Starter voltage published from `0x00501020` bytes 0-1 LE x0.1 V |
 | Battery chargers | 3 | Device families with credible 12 V / 60 A, 12 V / 40 A, and 12 V / 25 A signatures |
 | Water tank | 600 L | Confirmed level mapping |
@@ -57,8 +57,8 @@ The complete canonical runtime source is checked in directly as [`cerbo/bridge.p
 Current bridge:
 
 ```text
-version 5.10.3
-SHA-256 a5298ceac805bd3cbb565e92c520cf376c2d8c50ed8dd1380f6b70683a7e8bfd
+version 5.10.4
+SHA-256 d7dd3ef2486e084ff66f2e610ca50b32c0a9b181dcf808b115be235cfb6973d6
 ```
 
 ### Fresh install or update
@@ -166,7 +166,7 @@ cansend can2 02460B88#02   # STOP
 
 The production bridge sends those commands only in response to the Victron connected-genset `/Start` command (or observes/adopts an externally generated Scheiber command). It sends no automatic CAN retry.
 
-A key live finding is that `STOPPED` and `OFF_IDLE` are not equivalent for immediate restart. The engine can reach 0 Hz quickly while the Scheiber controller takes roughly another minute to emit `02440B88#00`. A START sent in that settling interval was ignored; a START sent after `OFF_IDLE` worked. Bridge v5.10.3 documents this but does not yet queue an early start.
+A key live finding is that `STOPPED` and `OFF_IDLE` are not equivalent for immediate restart. The engine can reach 0 Hz quickly while the Scheiber controller takes roughly another minute to emit `02440B88#00`. A START sent in that settling interval was ignored; a START sent after `OFF_IDLE` worked. Bridge v5.10.4 documents this but does not yet queue an early start.
 
 See [`docs/GENERATOR_LIFECYCLE.md`](docs/GENERATOR_LIFECYCLE.md) and [`docs/CERBO_GX_INTEGRATION.md`](docs/CERBO_GX_INTEGRATION.md).
 
@@ -176,22 +176,37 @@ Live testing separated the generator-specific `0x005A1020` signal from the share
 
 ### Six house batteries
 
-The six IDs are:
+Each IBS has a primary measurement frame and a companion capacity/status frame:
 
 ```text
-0x06020580  0x06060580  0x060A0580
-0x060E0580  0x06120580  0x06160580
+primary       companion
+0x06020580    0x06040580
+0x06060580    0x06080580
+0x060A0580    0x060C0580
+0x060E0580    0x06100580
+0x06120580    0x06140580
+0x06160580    0x06180580
 ```
 
-Each six-byte payload is decoded as:
+Primary payload:
 
 | Bytes | Type | Interpretation |
 |---|---|---|
 | 0-1 | `uint16` little-endian, x0.01 | Voltage in volts — confirmed |
 | 2-3 | offset `uint16` little-endian, raw - `0x4E00` | Signed current code — zero/sign strong; x0.1 A remains a working scale candidate |
-| 4-5 | `uint16` little-endian | SoC percent for this installation — confirmed by follow-on validation |
+| 4-5 | `uint16` little-endian, raw - 40 | Temperature in degrees Celsius — confirmed against the panel |
 
-The older temperature alternative is no longer used by the bridge. Physical battery 1-6 ordering still needs direct validation.
+The companion payload carries coarse SoC in byte 0, a likely SoH value in byte
+1, remaining Ah in byte 2 and configured C/20 capacity in byte 3. During a
+controlled observation, `06140580#3A64528C0AF1` gave 82 / 140 Ah = 58.57%,
+matching the panel's rounded 59% reading; the paired primary frame reported
+`0x47 - 40 = 31 degrees Celsius`, also matching the panel.
+
+See [`docs/SCHEIBER_BATTERY_TELEMETRY.md`](docs/SCHEIBER_BATTERY_TELEMETRY.md)
+for the complete evidence and capacity-setting investigation. Bridge v5.10.4
+publishes the confirmed Celsius temperature and leaves individual Scheiber
+`/Soc` unavailable; the IBS units still need supported reconfiguration from the
+old 140 Ah capacity to match the new 280 Ah banks before their SoC can be used.
 
 ### Three charger families
 

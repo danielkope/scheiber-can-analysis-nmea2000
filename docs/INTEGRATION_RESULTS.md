@@ -59,7 +59,12 @@ Only the live-validated Scheiber command frames are transmitted by the productio
 
 ![Cerbo GX battery list showing individual Scheiber house-bank services](images/integration/cerbo-house-batteries.jpg)
 
-The bridge can also expose the individual Scheiber house-battery streams as native Victron battery services. The screenshot demonstrates that the decoded voltage, current candidate and SoC values are visible through the standard Cerbo battery UI.
+The bridge can also expose the individual Scheiber house-battery streams as
+native Victron battery services. The screenshot demonstrates the UI integration,
+but its per-battery SoC values predate the 2026-08-28 decoder correction and are
+invalid. Bridge v5.10.4 publishes the primary-frame temperature correctly and
+leaves per-IBS SoC unavailable; it does not yet consume the companion
+SoC/capacity frames. See `docs/SCHEIBER_BATTERY_TELEMETRY.md`.
 
 Keep the vessel's intended SmartShunt/system battery explicitly selected in Venus OS; the bridge deliberately avoids displacing the system-battery source when configuration is ambiguous.
 

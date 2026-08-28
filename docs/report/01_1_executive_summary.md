@@ -12,9 +12,10 @@ The capture is internally consistent and fully parseable. Periodic heartbeat tra
 | Generator AC milestone | `0x005A1020` bytes 0-1: little-endian `uint16`, x0.1 Hz; 50 Hz marks RUNNING during START and 0 Hz marks STOPPED during STOP | confirmed/high with transaction context |
 | Break-before-make | Transfers to generator include applied OFF before applied GENERATOR | confirmed/high |
 | AC voltage/frequency | `0x02040898`: two big-endian `uint16` values in V and Hz | confirmed/high |
-| House batteries | Six `0x060x0580` streams; voltage `uint16LE` x0.01 V | field confirmed; physical assignment candidate |
+| House batteries | Six paired primary/companion IBS streams; voltage, temperature, SoC and capacity decoded | fields confirmed by live panel comparison; remaining physical assignments pending |
 | House current | `uint16LE - 0x4E00` gives exact signed direction; x0.1 A is guessed | candidate |
-| House field 3 | 72-74; SoC percent is primary guess, degF temperature alternative | guess |
+| House temperature | Primary bytes 4-5 LE minus 40 degrees Celsius; raw 71 matched panel 31 degrees Celsius | confirmed by follow-on live test |
+| House SoC/capacity | Companion byte 0 is coarse SoC; bytes 2/3 are available/configured Ah; 82/140 matched panel 59% | confirmed by follow-on live test |
 | Chargers | `0x1008`, `0x1010`, `0x1020` device families; likely 12 V / 60 A, 40 A, 25 A | candidate/medium-high |
 | Starter batteries | Port, starboard, generator-start physical CAN sources not isolated | unresolved |
 
