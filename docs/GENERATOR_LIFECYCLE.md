@@ -154,6 +154,8 @@ If the bridge restarts while the generator is already running, it attempts to re
 
 The state frames are sent on a change only, not repeated: on 2026-09-02 the generator ran for 10 minutes after one `01` with no further `02440B88` frame, and `005A1020` is change-only too. The only repeating running signal is the House-bus charger AC (`00501020`, every 1.5 s). So a restart in the middle of a run is recognised within about 3 s with the House on Generator, and not at all with the House on Shore or OFF (the bridge stays `UNKNOWN` until the next state frame); waiting longer does not help.
 
+The state frame can be requested, though. Field test 2026-12-04 (generator off, House and A/C on Shore, bridge 5.12.1 running): a payload-free extended RTR on `02440B88` (DLC 0, as the bridge already sends for the panel source frames) was answered within 1–2 ms with `02440B88#00`, twice, with no other change on the bus; the bridge logged a settled-off state and stayed `OFF_IDLE`. Capture: `data/raw/generator-rtr-2026-12-04/`. The reply during a run (expected `01`) is still to be confirmed, ideally with the House on Shore; once it is, the bridge can query this frame at startup and recognise a run whatever the House selector shows.
+
 ### Run requests carried over a bridge restart (5.12.1)
 
 Restarting only the bridge (deploy, crash) does not restart Victron's generator manager. If it still wants a run, it writes `/Start=1` to the new bridge about a second later, before the physical state is known. Up to 5.12.0 the bridge sent a CAN START then, in every House/generator combination, which really started a generator that was off (for example after the false manual run of 2026-12-04).
@@ -168,7 +170,7 @@ Since 5.12.1, the bridge holds a `/Start=1` without CAN TX during its first 30 s
 
 The simulator covers these cases (`bridge_restart_*`, `user_start_shortly_after_bridge_restart`).
 
-Limit: a real run with the House on Shore or OFF is invisible after a restart, so its Victron manual run is cleared while the generator keeps running; stop it at the Scheiber panel. `scripts/deploy_cerbo.sh` refuses to deploy while a run is active (`--allow-generator-run` overrides). A Cerbo reboot restarts the manager too, which forgets `ManualStart`; an automatic condition is held the same way.
+Limit: a real run with the House on Shore or OFF is invisible after a restart, so its Victron manual run is cleared while the generator keeps running; stop it at the Scheiber panel. (The generator answers an RTR for its state frame, see above, so a later version can close this gap once the reply during a run is confirmed.) `scripts/deploy_cerbo.sh` refuses to deploy while a run is active (`--allow-generator-run` overrides). A Cerbo reboot restarts the manager too, which forgets `ManualStart`; an automatic condition is held the same way.
 
 ## Safety boundary
 

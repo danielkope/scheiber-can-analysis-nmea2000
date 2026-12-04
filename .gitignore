@@ -10,3 +10,6 @@ docs/*.docx
 
 # Local SSH password used by monitoring scripts; never commit
 ssh.pass
+
+# Full service logs copied from the Cerbo (large; keep local)
+cerbo-logs/

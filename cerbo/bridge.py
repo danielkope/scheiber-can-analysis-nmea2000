@@ -3,7 +3,7 @@
 """
 Scheiber CAN <-> Victron connected-genset bridge
 
-Version 5.12.1
+Version 5.12.2
 
 Design rules:
   * /Start is COMMAND state owned by Victron's generator manager.
@@ -49,6 +49,7 @@ Design rules:
     without CAN TX for the startup resync.  Generator seen running: nothing
     is sent.  Not seen: a stale manual run is cleared (/ManualStart=0, no
     START, no STOP); an automatic condition gets its START then (5.12.1).
+  * bridge.log is capped at 25 MB plus three older files (5.12.2).
   * A House selector left on GENERATOR is published as the active Generator
     input only while the generator is confirmed RUNNING/RUNNING_SETTLED (or,
     during the startup resync window, while its state is still UNKNOWN).
@@ -121,7 +122,7 @@ SERVICE_NAME = "com.victronenergy.genset.scheiber"
 DEVICE_INSTANCE = 40
 PRODUCT_ID = 0xFFFF
 PRODUCT_NAME = "Scheiber Generator"
-BRIDGE_VERSION = "5.12.1"
+BRIDGE_VERSION = "5.12.2"
 
 # Synthetic, receive-only AC-system service used to describe the vessel's
 # physical House source selector to Venus OS.  Venus otherwise sees the Shore
@@ -130,6 +131,11 @@ AC_SYSTEM_SERVICE_NAME = "com.victronenergy.acsystem.scheiber_house"
 AC_SYSTEM_DEVICE_INSTANCE = 42
 
 LOGFILE = "/data/scheiber-gx/bridge.log"
+# bridge.log is capped: the current file plus LOG_BACKUPS older ones
+# (bridge.log.1 is the newest), at most LOG_MAX_BYTES each.  Up to 5.12.1 it
+# grew without limit (663 MB on /data by 2026-12-04).
+LOG_MAX_BYTES = 25 * 1024 * 1024
+LOG_BACKUPS = 3
 STATUSFILE = "/data/scheiber-gx/status.json"
 
 # Confirmed generator command ID
@@ -426,6 +432,28 @@ CAN_FILTER_IDS = tuple(sorted(set(
 _UNSET = object()
 
 
+def rotate_log(path, backups=None):
+    """Shift path -> path.1 -> ... -> path.<backups>; the oldest is dropped."""
+    backups = LOG_BACKUPS if backups is None else backups
+    for index in range(backups - 1, 0, -1):
+        older = "{}.{}".format(path, index)
+        if os.path.exists(older):
+            os.replace(older, "{}.{}".format(path, index + 1))
+    os.replace(path, path + ".1")
+
+
+def append_log_line(path, line, max_bytes=None, backups=None):
+    """Append one line, rotating first once the file has reached max_bytes."""
+    max_bytes = LOG_MAX_BYTES if max_bytes is None else max_bytes
+    try:
+        if os.path.getsize(path) >= max_bytes:
+            rotate_log(path, backups)
+    except OSError:
+        pass
+    with open(path, "a") as f:
+        f.write(line)
+
+
 class Bridge:
     def __init__(self):
         self.bus = dbus.SystemBus()
@@ -597,8 +625,7 @@ class Bridge:
         )
         print(line, end="", flush=True)
         try:
-            with open(LOGFILE, "a") as f:
-                f.write(line)
+            append_log_line(LOGFILE, line)
         except Exception:
             pass
 

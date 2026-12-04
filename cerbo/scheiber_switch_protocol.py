@@ -8,6 +8,7 @@ a key when known actual state differs from the requested state.
 """
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 from typing import Dict, Iterable, List, Mapping, Optional, Tuple
 
@@ -523,3 +524,30 @@ class BilgeAutoRestore:
         watch.failure_reported = True
         detail = error if not accepted else "no AUTO feedback after the previous attempt"
         return f"FAILED: {reason}; could not select AUTO ({detail}); retrying"
+
+
+# Service log files on /data are capped: the current file plus LOG_BACKUPS
+# older ones (switch.log.1 is the newest), at most LOG_MAX_BYTES each.
+LOG_MAX_BYTES = 25 * 1024 * 1024
+LOG_BACKUPS = 3
+
+
+def rotate_log(path: str, backups: int = LOG_BACKUPS) -> None:
+    """Shift path -> path.1 -> ... -> path.<backups>; the oldest is dropped."""
+    for index in range(backups - 1, 0, -1):
+        older = f"{path}.{index}"
+        if os.path.exists(older):
+            os.replace(older, f"{path}.{index + 1}")
+    os.replace(path, f"{path}.1")
+
+
+def append_log_line(path: str, line: str, max_bytes: int = LOG_MAX_BYTES,
+                    backups: int = LOG_BACKUPS) -> None:
+    """Append one line, rotating first once the file has reached max_bytes."""
+    try:
+        if os.path.getsize(path) >= max_bytes:
+            rotate_log(path, backups)
+    except OSError:
+        pass
+    with open(path, "a", encoding="utf-8") as handle:
+        handle.write(line)

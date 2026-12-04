@@ -57,8 +57,8 @@ The complete canonical runtime source is checked in directly as [`cerbo/bridge.p
 Current bridge:
 
 ```text
-version 5.12.1
-SHA-256 afc3c66a6ecf0264140ce5cb8c3ade3e2b6245056b6e96dbe9db3504f2d2b273
+version 5.12.2
+SHA-256 bc0efaca3f946e7abf436edf01802720698623fd14d3da955a5bb473fab5ca81
 ```
 
 ### Fresh install or update

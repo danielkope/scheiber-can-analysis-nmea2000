@@ -5,7 +5,7 @@ import unittest
 
 
 EXPECTED_SHA256 = (
-    "afc3c66a6ecf0264140ce5cb8c3ade3e2b6245056b6e96dbe9db3504f2d2b273"
+    "bc0efaca3f946e7abf436edf01802720698623fd14d3da955a5bb473fab5ca81"
 )
 
 
@@ -30,7 +30,7 @@ class TestCerboBridgeSource(unittest.TestCase):
     def test_canonical_source_version(self):
         source_path = Path(__file__).resolve().parent.parent / "cerbo" / "bridge.py"
         content = source_path.read_text(encoding="utf-8")
-        self.assertIn('BRIDGE_VERSION = "5.12.1"', content)
+        self.assertIn('BRIDGE_VERSION = "5.12.2"', content)
 
     def test_vessel_tank_capacities(self):
         source_path = Path(__file__).resolve().parent.parent / "cerbo" / "bridge.py"

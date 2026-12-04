@@ -19,8 +19,8 @@ Canonical runtime source:
 
 ```text
 cerbo/bridge.py
-version 5.12.1
-SHA-256 afc3c66a6ecf0264140ce5cb8c3ade3e2b6245056b6e96dbe9db3504f2d2b273
+version 5.12.2
+SHA-256 bc0efaca3f946e7abf436edf01802720698623fd14d3da955a5bb473fab5ca81
 ```
 
 The bridge publishes:
@@ -225,10 +225,10 @@ cat /data/scheiber-gx/status.json
 sha256sum /data/scheiber-gx/bridge.py
 ```
 
-Expected installed SHA for bridge 5.12.1:
+Expected installed SHA for bridge 5.12.2:
 
 ```text
-afc3c66a6ecf0264140ce5cb8c3ade3e2b6245056b6e96dbe9db3504f2d2b273
+bc0efaca3f946e7abf436edf01802720698623fd14d3da955a5bb473fab5ca81
 ```
 
 Useful service commands:

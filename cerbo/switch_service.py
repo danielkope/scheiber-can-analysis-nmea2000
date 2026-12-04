@@ -48,6 +48,7 @@ from gi.repository import GLib  # type: ignore  # noqa: E402
 from vedbus import VeDbusService  # type: ignore  # noqa: E402
 
 from scheiber_switch_protocol import (  # noqa: E402
+    append_log_line,
     CHANNELS,
     CHANNEL_BY_ID,
     DIGITAL_INPUT_ID,
@@ -76,7 +77,7 @@ from scheiber_switch_protocol import (  # noqa: E402
 
 DBusGMainLoop(set_as_default=True)
 
-SERVICE_VERSION = "0.2.0"
+SERVICE_VERSION = "0.2.1"
 SERVICE_NAME = "com.victronenergy.switch.scheiber"
 DEVICE_INSTANCE = 55
 PRODUCT_ID = 0xFFFF
@@ -226,8 +227,7 @@ class ScheiberSwitchService:
         line = f"{datetime.now().strftime('%Y-%m-%d %H:%M:%S')} {message}\n"
         print(line, end="", flush=True)
         try:
-            with open(LOGFILE, "a", encoding="utf-8") as handle:
-                handle.write(line)
+            append_log_line(LOGFILE, line)
         except Exception:
             pass
 
