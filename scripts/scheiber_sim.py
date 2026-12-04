@@ -875,6 +875,8 @@ class Simulation:
             "shore_present": b.service["/Scheiber/ShorePower/Present"],
             "shore_alarm": b.service["/Scheiber/ShorePower/Alarm"],
             "shore_voltage": b.shore_service["/Ac/L1/Voltage"],
+            # Overview Inverter/Charger tile (system state from the acsystem).
+            "tile": {0: "Off", 8: "Pass-thru", 9: "Inverting"}.get(acs["/State"], str(acs["/State"])),
         }
         if self.charger is not None:
             v["charger_relay2"] = self.charger.relay2
@@ -1998,21 +2000,22 @@ def shore_power_lost_and_restored(sim):
     sim.start_bridge()
     sim.generator.report_off()
     sim.run(30.0)
-    sim.expect("Shore present", shore_present=1, shore_alarm=0, shore_voltage=235.0)
+    sim.expect("Shore present", shore_present=1, shore_alarm=0, shore_voltage=235.0, tile="Pass-thru")
     sim.shore_lost()
     sim.run(55.0)
+    sim.expect("Tile stays Pass-thru until confirmed", tile="Pass-thru")
     sim.check("Not reported within 55 s", sim.shore_events() == [], str(sim.shore_events()))
     sim.expect("Meter shows 0 V at once, selection stays Shore", shore_voltage=0.0, source=3)
     sim.run(10.0)
-    sim.expect("Lost after 60 s", shore_present=0, shore_alarm=2, source=3)
+    sim.expect("Lost after 60 s; tile Off", shore_present=0, shore_alarm=2, source=3, tile="Off")
     sim.check("One LOST event", sim.shore_events() == ["LOST"], str(sim.shore_events()))
     sim.run(20 * 60.0)
     sim.check("Not repeated during the outage", sim.shore_events() == ["LOST"], str(sim.shore_events()))
     sim.shore_back()
     sim.run(5.0)
-    sim.expect("Still lost 5 s after it returns", shore_present=0, shore_alarm=2)
+    sim.expect("Still lost 5 s after it returns", shore_present=0, shore_alarm=2, tile="Off")
     sim.run(10.0)
-    sim.expect("Restored after 10 s", shore_present=1, shore_alarm=0, shore_voltage=235.0)
+    sim.expect("Restored after 10 s; tile Pass-thru", shore_present=1, shore_alarm=0, shore_voltage=235.0, tile="Pass-thru")
     sim.check("LOST then RESTORED", sim.shore_events() == ["LOST", "RESTORED"], str(sim.shore_events()))
     sim.expect("Generator never involved", generator="OFF_IDLE", victron_start=0)
 
@@ -2030,7 +2033,7 @@ def shore_blip_is_not_an_outage(sim):
         sim.shore_back()
         sim.run(30.0)
     sim.check("No shore event", sim.shore_events() == [], str(sim.shore_events()))
-    sim.expect("Shore present", shore_present=1, shore_alarm=0)
+    sim.expect("Shore present", shore_present=1, shore_alarm=0, tile="Pass-thru")
 
 
 @scenario
@@ -2062,7 +2065,7 @@ def bridge_restart_during_shore_outage(sim):
     sim.run(50.0)
     sim.check("Not yet reported", sim.shore_events() == [], str(sim.shore_events()))
     sim.run(20.0)
-    sim.expect("Lost", shore_present=0, shore_alarm=2, shore_voltage=0.0, source=3)
+    sim.expect("Lost", shore_present=0, shore_alarm=2, shore_voltage=0.0, source=3, tile="Off")
     sim.check("One LOST event", sim.shore_events() == ["LOST"], str(sim.shore_events()))
 
 

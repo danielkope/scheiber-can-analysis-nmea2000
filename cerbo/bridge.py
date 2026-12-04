@@ -3,7 +3,7 @@
 """
 Scheiber CAN <-> Victron connected-genset bridge
 
-Version 5.12.3
+Version 5.12.4
 
 Design rules:
   * /Start is COMMAND state owned by Victron's generator manager.
@@ -54,6 +54,9 @@ Design rules:
     really arrives: no voltage for 60 s publishes a LOST event and alarm
     (/Scheiber/ShorePower/*), and the shore meter shows the measured
     voltage instead of the panel's fixed 230 V (5.12.3).
+  * The Overview's Inverter/Charger tile (acsystem /State) shows Off instead
+    of Pass-thru while that shore loss is confirmed, and the House-bus
+    voltages use the measured value (5.12.4).
   * A House selector left on GENERATOR is published as the active Generator
     input only while the generator is confirmed RUNNING/RUNNING_SETTLED (or,
     during the startup resync window, while its state is still UNKNOWN).
@@ -126,7 +129,7 @@ SERVICE_NAME = "com.victronenergy.genset.scheiber"
 DEVICE_INSTANCE = 40
 PRODUCT_ID = 0xFFFF
 PRODUCT_NAME = "Scheiber Generator"
-BRIDGE_VERSION = "5.12.3"
+BRIDGE_VERSION = "5.12.4"
 
 # Synthetic, receive-only AC-system service used to describe the vessel's
 # physical House source selector to Venus OS.  Venus otherwise sees the Shore
@@ -1557,6 +1560,7 @@ class Bridge:
         if self.house_panel_applied_source != SOURCE_SHORE or self.shore_evidence is None:
             return
         now = time.monotonic() if now is None else now
+        was_present = self.shore_power_present
         held = now - self.shore_evidence_since
         if (
             self.shore_evidence is False
@@ -1591,6 +1595,8 @@ class Bridge:
         if self.service:
             present = self.shore_power_present
             self.service["/Scheiber/ShorePower/Present"] = None if present is None else int(present)
+        if self.shore_power_present != was_present:
+            self.update_acsystem_publication()
 
     def generator_feeding_house(self):
         """True when a GENERATOR House selection is really powered."""
@@ -1694,21 +1700,39 @@ class Bridge:
         elif connected and house_source == SOURCE_GENERATOR:
             active_input = 1
 
+        # The House panel's status "voltage" is a fixed 230 V.  On SHORE the
+        # House-bus charger AC is the real measurement: during a marina cut
+        # the House bus is dead although the selection stays Shore, so the
+        # Overview's Inverter/Charger tile shows Off instead of Pass-thru.
+        bus_voltage = house_voltage
+        shore_lost = (
+            house_source == SOURCE_SHORE and self.shore_power_present is False
+        )
+        if (
+            house_source == SOURCE_SHORE
+            and self.shore_ac_voltage is not None
+            and self.gen_charger_ac_last_update is not None
+            and now - self.gen_charger_ac_last_update <= FAST_TELEMETRY_STALE_SECONDS
+        ):
+            bus_voltage = float(self.shore_ac_voltage)
+
         self.acsystem_service["/Ac/ActiveIn/ActiveInput"] = active_input
         self.acsystem_service["/State"] = (
-            8
-            if active_input in (0, 1) and house_voltage is not None
+            0
+            if shore_lost
+            else 8
+            if active_input in (0, 1) and bus_voltage is not None
             else 9
-            if house_source == SOURCE_INVERTER and house_voltage is not None
+            if house_source == SOURCE_INVERTER and bus_voltage is not None
             else 0
         )
         self.acsystem_service["/Ac/In/1/L1/V"] = (
-            house_voltage if active_input == 0 else None
+            bus_voltage if active_input == 0 else None
         )
         self.acsystem_service["/Ac/In/2/L1/V"] = (
-            house_voltage if active_input == 1 else None
+            bus_voltage if active_input == 1 else None
         )
-        self.acsystem_service["/Ac/Out/L1/V"] = house_voltage
+        self.acsystem_service["/Ac/Out/L1/V"] = bus_voltage
         self.acsystem_service["/Scheiber/HousePanelAppliedSource"] = house_source
         self.acsystem_service["/Scheiber/HousePanelAppliedSourceText"] = house_name
         self.acsystem_service["/Scheiber/SelectorStateText"] = {

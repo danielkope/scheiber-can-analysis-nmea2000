@@ -59,8 +59,8 @@
     "cranking_rejection": "sustained time window prevents cranking voltage dips from raising false alarms"
   },
   "cerbo_bridge": {
-    "version": "5.12.3",
-    "sha256": "328868f5db288a51380582b2eb3f923b19bfb92bad150122f88ee6f51b84928e",
+    "version": "5.12.4",
+    "sha256": "84661dc6bc75868cac5dcdd9071f385392876b51d71a7f4956123ab31944727f",
     "field_tested_v5_4_1_source_sha256": "b7acb294467147a50166ac1468fe64de37c8a0facca920f3d0e8f2f89ee5a5c1",
     "default_can_interface": "can0",
     "service": "com.victronenergy.genset.scheiber",

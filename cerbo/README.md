@@ -124,10 +124,10 @@ cerbo/install.sh                    transactional installer/updater
 cerbo/uninstall.sh                  disables both services
 ```
 
-The telemetry bridge is version `5.12.3`, with canonical SHA-256:
+The telemetry bridge is version `5.12.4`, with canonical SHA-256:
 
 ```text
-328868f5db288a51380582b2eb3f923b19bfb92bad150122f88ee6f51b84928e
+84661dc6bc75868cac5dcdd9071f385392876b51d71a7f4956123ab31944727f
 ```
 
 ## Deploy from this checkout (recommended)
@@ -294,7 +294,7 @@ The repository includes ready-to-use Node-RED flows installed automatically when
 - Publishes the normally-enabled MasterVolt 2000W fallback separately from whether it is currently supplying the House bus. Shared `0x02140898` ramp markers update inverter enable state only outside Shore/Generator transfers.
 - Monitors applied source selectors (Shore Power, Generator, MasterVolt Inverter, OFF) and live voltages.
 - Emits real-time state object to Node-RED debug dashboard and automation logic.
-- **Shore power watch** (bridge 5.12.3): the House selector on Shore only means shore is selected. With the House on Shore the bridge checks the House-bus charger AC and frequency; no shore voltage for 60 s (the marina cut the power) gives a "Shore Power Lost" alarm in the Venus notifications, and voltage back for 10 s a "Shore Power Restored" note. Shorter blips are not reported. The selection stays Shore; the shore meter shows the measured voltage (0 V during a cut) instead of the panel's fixed 230 V. Paths: `com.victronenergy.genset.scheiber` `/Scheiber/ShorePower/{Present,Voltage,Alarm,Event}`. Not measurable while the House is on Generator or OFF (an A/C-only Shore selection keeps the old panel voltage).
+- **Shore power watch** (bridge 5.12.3): the House selector on Shore only means shore is selected. With the House on Shore the bridge checks the House-bus charger AC and frequency; no shore voltage for 60 s (the marina cut the power) gives a "Shore Power Lost" alarm in the Venus notifications, and voltage back for 10 s a "Shore Power Restored" note. Shorter blips are not reported. The selection stays Shore; the shore meter shows the measured voltage (0 V during a cut) instead of the panel's fixed 230 V. From 5.12.4 the Overview's Inverter/Charger tile shows **Pass-thru** only while shore voltage is really arriving and **Off** while the loss is confirmed. The Shore tile itself stays "--W": gui-v2 only shows power there, and there is no shore power meter. Paths: `com.victronenergy.genset.scheiber` `/Scheiber/ShorePower/{Present,Voltage,Alarm,Event}`. Not measurable while the House is on Generator or OFF (an A/C-only Shore selection keeps the old panel voltage).
 
 ### 4. Third-Party House Charger (`node-red-house-charger-flow.json`)
 - Automatic cycles run only on Generator (Victron `/Ac/ActiveIn/Source` = `2`): a cycle starts below 80% SoC and is retained to 92%. A non-Generator source ends it.
