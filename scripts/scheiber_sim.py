@@ -2069,6 +2069,29 @@ def bridge_restart_during_shore_outage(sim):
     sim.check("One LOST event", sim.shore_events() == ["LOST"], str(sim.shore_events()))
 
 
+
+@scenario
+def house_on_mastervolt_inverter(sim):
+    """House on the MasterVolt inverter (generator off, no shore): the Overview tile reads Inverting, no AC input is active."""
+    sim.house.select("INVERTER")
+    sim.shore_present = False
+    sim.start_bridge()
+    sim.generator.report_off()
+    sim.run(30.0)
+    sim.expect("Tile Inverting, no AC input", tile="Inverting", source=240, shore_present=None)
+    sim.run(120.0)
+    sim.check("No shore warning off Shore", sim.shore_events() == [], str(sim.shore_events()))
+    sim.shore_present = True
+    sim.house.select("SHORE")
+    sim.run(30.0)
+    sim.expect("Shore connected: tile Pass-thru", tile="Pass-thru", source=3, shore_present=1)
+    sim.shore_lost()
+    sim.run(70.0)
+    sim.expect("Marina cut: tile Off, alarm", tile="Off", shore_alarm=2, source=3)
+    sim.house.select("INVERTER")
+    sim.run(5.0)
+    sim.expect("Back on the MasterVolt: Inverting, alarm cleared", tile="Inverting", shore_alarm=0, source=240)
+
 _MANAGER = {"with_manager": True}
 SIM_OPTIONS = {
     "capture_replay": {"with_panels": False, "with_generator": False},
