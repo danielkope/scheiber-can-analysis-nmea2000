@@ -134,28 +134,29 @@ Broadcast at 1.0 Hz with 0.01 V resolution:
 
 ### 2. Binary Switch Bank Status & Control (`PGN 127501` & `PGN 127502`)
 
-Provides native digital switching on the B&G Zeus3 touch screen for all 15 vessel circuits:
+Provides digital switching on the B&G Zeus3 for the ten circuits of the native switch service (`com.victronenergy.switch.scheiber`), on **bank instance 1** (bank 0 belongs to the NAC-3 autopilot):
 
-* **`PGN 127501` (Binary Switch Bank Status)**: Broadcast at 1.0 Hz and instantly on any D-Bus state change.
-* **`PGN 127502` (Binary Switch Bank Control)**: Listens for commands from B&G Zeus3 to toggle physical Scheiber Multibloc V8 relays.
+* **`PGN 127501` (Binary Switch Bank Status)**: Broadcast at 1.0 Hz and at once on any `/SwitchableOutput/<id>/State` change. A channel the switch service does not know (`/SwitchableOutput/<id>/Scheiber/Known` = 0, e.g. panel offline or not yet synchronised) or cannot be read (switch service down) is sent as "unavailable" -- the switch service itself publishes `State=0` for such a channel, so the gateway does not trust State alone. Indicators 11-28 are not installed.
+* **`PGN 127502` (Binary Switch Bank Control)**: Commands for bank 1 are written to `/SwitchableOutput/<id>/State`; the switch service then presses the Scheiber key. Commands for any other bank are ignored.
+* The two bilge pumps are **status only**: their State is the pump activity lamp, and a State write selects MANUAL or OFF -- never AUTO -- so a chartplotter toggle could silently disable automatic pumping. Commands for them are ignored and logged.
+* Bridge versions before 2026-12 used `/<n>/State` paths that do not exist on the switch service, so the Zeus showed every switch OFF and its commands had no effect.
 
-| Channel | Function / Name | Default State | B&G Switch Tile |
-|:---:|---|:---:|---|
-| **0** | **Anchor Light** | 0 (OFF) | Toggle Switch / Auto Rule |
-| **1** | **Navigation Lights** | 0 (OFF) | Toggle Switch |
-| **2** | **Steaming / Engine Light** | 0 (OFF) | Toggle Switch |
-| **3** | **Deck Floodlight** | 0 (OFF) | Toggle Switch |
-| **4** | **Cockpit Lights** | 0 (OFF) | Toggle Switch |
-| **5** | **Saloon Lights** | 0 (OFF) | Toggle Switch |
-| **6** | **Cabin Lights** | 0 (OFF) | Toggle Switch |
-| **7** | **Fresh Water Pump** | 1 (ON) | Toggle Switch |
-| **8** | **Refrigeration** | 1 (ON) | Toggle Switch |
-| **9** | **Auxiliary / 12V Sockets** | 1 (ON) | Toggle Switch |
-| **10** | **Port Bilge Auto** | 1 (ON) | Status Indicator |
-| **11** | **Port Bilge Manual** | 0 (OFF) | Momentary / Toggle |
-| **12** | **Starboard Bilge Auto** | 1 (ON) | Status Indicator |
-| **13** | **Starboard Bilge Manual** | 0 (OFF) | Momentary / Toggle |
-| **14** | **Shower / Sump Pump** | 0 (OFF) | Toggle Switch |
+The gateway also refuses to start on the interface the `scheiber-gx` service resolved as the Scheiber bus (`/run/scheiber-can-if`), so a USB re-enumeration cannot put NMEA 2000 frames on the Scheiber bus. A downed `can1` pauses transmission instead of spinning or logging every frame, and the address is re-claimed when the network returns. Received traffic resumes transmission at most every 2 s, so a controller that keeps refusing frames (`ENOBUFS`) while still receiving does not cause an address claim per received frame; pause and resume lines are logged at most once a minute. If the interface disappears (`ENODEV`/`ENXIO`, e.g. a USB adapter unplugged) the gateway exits and runit restarts it.
+
+> **Zeus tiles set up before 2026-12 must be relabelled.** Earlier documentation listed a different, partly fictional channel order (with Anchor Light on indicator 0). Indicator 0 is now Electronics, so an old "Anchor Light" tile would switch the electronics/instrument supply. Check every Switch Bank 1 tile against the table below.
+
+| N2K indicator (Zeus channel) | Switch service channel | Zeus control |
+|:---:|---|---|
+| 0 (1) | Electronics (`electronics`) | on/off |
+| 1 (2) | Deck Floodlight (`deck_floodlight`) | on/off |
+| 2 (3) | Navigation Lights (`navigation_lights`) | on/off |
+| 3 (4) | Anchor Light (`anchor_light`) | on/off |
+| 4 (5) | Steaming Light (`steaming_light`) | on/off |
+| 5 (6) | Port Bilge Pump (`bilge_port`) | status only |
+| 6 (7) | Starboard Bilge Pump (`bilge_starboard`) | status only |
+| 7 (8) | Fresh Water Pump (`fresh_water_pump`) | on/off |
+| 8 (9) | Fridge Unit (`fridge_unit`) | on/off |
+| 9 (10) | General Lighting (`lighting`) | on/off |
 
 ---
 
@@ -405,7 +406,7 @@ On Navico MFDs (B&G Zeus3, Zeus3S, Simrad NSS evo3), the **"Digital Switching"**
 |---|:---:|:---:|---|
 | **A. Native Instrument Tiles** | NMEA 2000 (`can1`) | **Zero** | Add individual toggle switches or indicators to any chart/gauge page via **Menu &rarr; Edit Layout &rarr; Add Tile &rarr; Electrical &rarr; Switch Bank 1**. |
 | **B. CZone Control Bar / Tab** | NMEA 2000 (`can1`) | `Scheiber_Zeus.zcf` on Micro-SD | Generates Navico's dedicated graphical switching tab with icons, group pages (*Lighting*, *Pumps*, *Domestic*), and mode presets. |
-| **C. Victron Marine MFD App** | Hardwired Ethernet (`eth0`) | `Services/MqttLocal = 1` | Automatically renders the full-screen Victron MFD app on the Zeus3 carousel with all 15 switch cards, tanks, generator start/stop, and SmartShunt SoC. |
+| **C. Victron Marine MFD App** | Hardwired Ethernet (`eth0`) | `Services/MqttLocal = 1` | Automatically renders the full-screen Victron MFD app on the Zeus3 carousel with all 10 switch cards, tanks, generator start/stop, and SmartShunt SoC. |
 
 ### 3. CZone COI Circuit Mapping Table (for `.zcf` Generation)
 To generate the `Scheiber_Zeus.zcf` file using the free **CZone Configuration Tool** (v2.x):
@@ -414,21 +415,18 @@ To generate the `Scheiber_Zeus.zcf` file using the free **CZone Configuration To
 
 | Circuit # | Channel Name | Recommended Icon | Control Type | Scheiber Relays |
 |:---:|---|---|---|---|
-| **1** | Anchor Light | Anchor / 360° Light | Toggle On/Off | Channel 0 |
-| **2** | Navigation Lights | Port/Stbd Bow Lights | Toggle On/Off | Channel 1 |
-| **3** | Steaming Light | Mast Light | Toggle On/Off | Channel 2 |
-| **4** | Deck Flood Lights | Floodlight | Toggle On/Off | Channel 3 |
-| **5** | Cockpit Lights | Cockpit / Exterior | Toggle On/Off | Channel 4 |
-| **6** | Saloon Lights | Ceiling Light | Toggle On/Off | Channel 5 |
-| **7** | Cabin Lights | Bed / Interior Light | Toggle On/Off | Channel 6 |
-| **8** | Fresh Water Pump | Water Faucet / Pump | Toggle On/Off | Channel 7 |
-| **9** | Refrigeration | Snowflake / Fridge | Toggle On/Off | Channel 8 |
-| **10** | 12V Domestic Sockets | Power Plug | Toggle On/Off | Channel 9 |
-| **11** | Port Bilge Pump | Bilge Pump | Toggle On/Off | Channel 10 |
-| **12** | Starboard Bilge Pump | Bilge Pump | Toggle On/Off | Channel 11 |
-| **13** | Engine Room Light | Lightbulb | Toggle On/Off | Channel 12 |
-| **14** | Auxiliary 1 | Generic Switch | Toggle On/Off | Channel 13 |
-| **15** | Auxiliary 2 | Generic Switch | Toggle On/Off | Channel 14 |
+| **1** | Electronics | Power / Instruments | Toggle On/Off | Indicator 0 |
+| **2** | Deck Floodlight | Floodlight | Toggle On/Off | Indicator 1 |
+| **3** | Navigation Lights | Port/Stbd Bow Lights | Toggle On/Off | Indicator 2 |
+| **4** | Anchor Light | Anchor / 360° Light | Toggle On/Off | Indicator 3 |
+| **5** | Steaming Light | Mast Light | Toggle On/Off | Indicator 4 |
+| **6** | Port Bilge Pump | Bilge Pump | Indicator only (commands ignored) | Indicator 5 |
+| **7** | Starboard Bilge Pump | Bilge Pump | Indicator only (commands ignored) | Indicator 6 |
+| **8** | Fresh Water Pump | Water Faucet / Pump | Toggle On/Off | Indicator 7 |
+| **9** | Fridge Unit | Snowflake / Fridge | Toggle On/Off | Indicator 8 |
+| **10** | General Lighting | Ceiling Light | Toggle On/Off | Indicator 9 |
+
+This follows the gateway table above (circuit = indicator + 1). An earlier 15-circuit version of this table did not match any bridge release.
 
 A Signal K server restart is normally unnecessary when the REST tree is updating and PGN 127505 loopback is fresh.
 

@@ -19,8 +19,8 @@ Canonical runtime source:
 
 ```text
 cerbo/bridge.py
-version 5.11.0
-SHA-256 baa1c3aed2d8595fd2907d21e843e3056276b106046e3dd7d4c182298df7dd98
+version 5.12.1
+SHA-256 afc3c66a6ecf0264140ce5cb8c3ade3e2b6245056b6e96dbe9db3504f2d2b273
 ```
 
 The bridge publishes:
@@ -225,10 +225,10 @@ cat /data/scheiber-gx/status.json
 sha256sum /data/scheiber-gx/bridge.py
 ```
 
-Expected installed SHA for bridge 5.11.0:
+Expected installed SHA for bridge 5.12.1:
 
 ```text
-baa1c3aed2d8595fd2907d21e843e3056276b106046e3dd7d4c182298df7dd98
+afc3c66a6ecf0264140ce5cb8c3ade3e2b6245056b6e96dbe9db3504f2d2b273
 ```
 
 Useful service commands:
@@ -373,10 +373,14 @@ The bridge protects a running generator if `dbus-generator/startstop1` disappear
 The bridge:
 
 - caches `/ManualStart`, `/ManualStartTimer`, running condition, and state;
-- enters a 30 s recovery guard while the physical genset is STARTING/RUNNING;
+- enters a recovery guard while the physical genset is STARTING/RUNNING; the 30 s guard counts from the replacement manager's appearance, however long the manager was gone (5.12.0);
 - suppresses the replacement manager's initialization `/Start=0` from CAN;
 - restores a numeric timed-run value and manual ownership where applicable;
-- suppresses the duplicate synchronized `/Start=1` transmission.
+- suppresses the duplicate synchronized `/Start=1` transmission;
+- ends the guard, and drops any pending `/ManualStart=1` restore, as soon as the generator physically stops (for example STOP pressed on the Scheiber panel during the outage), so the replacement manager cannot start it again;
+- when the guard expires with the generator still running and neither a Victron manual start nor a condition claiming it, adopts the run as a manual run (`/ManualStart=1`). It never sends a STOP of its own: the replacement manager's `/Start=0` cannot be told apart from a real stop request, and a manager that is slow to re-claim an automatic run would otherwise get a STOP/START cycle. A manual run stays visible and one GUI tap stops it.
+
+A Victron STOP that cannot be sent because CAN is down is accepted and sent as soon as CAN works again, if that is within 60 s, Victron has not asked for START in the meantime, and the generator is not seen stopping. After a longer outage the STOP is dropped with a warning: the generator may have been stopped and restarted at the panel meanwhile. A START that cannot be sent is rejected and never replayed.
 
 Look for `MANAGER RECOVERY` in `bridge.log` when validating this path.
 

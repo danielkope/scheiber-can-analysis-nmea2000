@@ -335,3 +335,191 @@ def outputs_for_state_ids(state_ids: Iterable[int]) -> Tuple[int, ...]:
     for can_id in state_ids:
         result.extend(STATE_FRAME_OUTPUTS[can_id])
     return tuple(result)
+
+
+# ----------------------------------------------------------------------
+# Bilge AUTO watchdog (timing only; the service issues the command)
+# ----------------------------------------------------------------------
+
+BILGE_RETRY_SECONDS = 60.0
+BILGE_SLOW_RETRY_SECONDS = 600.0
+BILGE_FAST_RETRIES = 3
+# A panel outage this short that ends in the same mode continues the episode:
+# an OFF chosen while watched keeps its 30 minutes across a bus glitch.
+BILGE_SHORT_OUTAGE_SECONDS = 60.0
+
+
+@dataclass
+class BilgeWatch:
+    mode: str = MODE_UNKNOWN
+    since: Optional[float] = None
+    # True when the current mode was first seen at a (re)synchronisation
+    # (service start, panel reconnect) rather than as an observed change.
+    found_at_sync: bool = True
+    attempts: int = 0
+    next_attempt: float = 0.0
+    failure_reported: bool = False
+    reason: str = ""
+    confirm_requests: int = 0
+    confirm_failures: int = 0
+    # The known episode before the panel went UNKNOWN (see observe()).
+    unknown_since: Optional[float] = None
+    before_outage: Optional[Tuple[str, Optional[float], bool]] = None
+
+
+class BilgeAutoRestore:
+    """Decides when a bilge left out of AUTO is returned to AUTO.
+
+    - OFF selected while the panel was being watched: after `off_seconds`.
+    - OFF found at a (re)synchronisation -- service start, Cerbo reboot,
+      panel reconnect -- nobody is known to have chosen it: after
+      `sync_grace_seconds`.
+    - MANUAL (forced pumping): after `manual_seconds`.  In AUTO the float
+      switch still pumps whenever there is water.
+    - AUTO, UNKNOWN and INVALID are never acted on (INVALID cannot be
+      commanded safely and is reported after `sync_grace_seconds`; UNKNOWN
+      restarts the clock at the next sync, unless the outage was shorter
+      than BILGE_SHORT_OUTAGE_SECONDS and the mode is unchanged).
+
+    A failed attempt is retried every `retry_seconds` (three times), then
+    every `slow_retry_seconds`.
+    """
+
+    def __init__(self, off_seconds: float = 1800.0, manual_seconds: float = 900.0,
+                 sync_grace_seconds: float = 120.0, retry_seconds: float = BILGE_RETRY_SECONDS,
+                 slow_retry_seconds: float = BILGE_SLOW_RETRY_SECONDS) -> None:
+        self.off_seconds = float(off_seconds)
+        self.manual_seconds = float(manual_seconds)
+        self.sync_grace_seconds = float(sync_grace_seconds)
+        self.retry_seconds = float(retry_seconds)
+        self.slow_retry_seconds = float(slow_retry_seconds)
+        self.watch: Dict[str, BilgeWatch] = {
+            channel.channel_id: BilgeWatch() for channel in CHANNELS if channel.kind == KIND_BILGE
+        }
+
+    def observe(self, channel_id: str, mode: str, now: float) -> Optional[str]:
+        """Record the current mode; returns a RESTORED event text when an
+        attempt of ours brought the bilge back to AUTO."""
+        watch = self.watch[channel_id]
+        if mode == watch.mode:
+            return None
+        previous = watch.mode
+        if mode == MODE_UNKNOWN:
+            watch.before_outage = (previous, watch.since, watch.found_at_sync)
+            watch.unknown_since = now
+        watch.mode = mode
+        watch.since = now
+        if mode == MODE_UNKNOWN:
+            watch.found_at_sync = True
+        elif previous != MODE_UNKNOWN:
+            watch.found_at_sync = False
+        elif (watch.before_outage is not None and watch.before_outage[0] == mode
+              and watch.unknown_since is not None
+              and now - watch.unknown_since <= BILGE_SHORT_OUTAGE_SECONDS):
+            # Short glitch, same mode: continue the episode from before it.
+            _mode, watch.since, watch.found_at_sync = watch.before_outage
+            if watch.since is None:
+                watch.since = now
+        event = None
+        if mode == MODE_AUTO and watch.attempts:
+            event = f"RESTORED: {watch.reason}; AUTO selected"
+        # Any change starts a new episode (our attempts only ever lead to AUTO).
+        watch.attempts = 0
+        watch.next_attempt = 0.0
+        watch.failure_reported = False
+        watch.reason = ""
+        watch.confirm_requests = 0
+        watch.confirm_failures = 0
+        return event
+
+    def invalid_report(self, channel_id: str, now: float) -> Optional[str]:
+        """A FAILED event text once a bilge has been INVALID (AUTO=0,
+        MANUAL=1) for `sync_grace_seconds`: no key can safely be pressed, so
+        it is reported instead (once per episode)."""
+        watch = self.watch[channel_id]
+        if (watch.mode != MODE_INVALID or watch.since is None or watch.failure_reported
+                or now - watch.since < self.sync_grace_seconds):
+            return None
+        watch.failure_reported = True
+        return "FAILED: invalid AUTO=0/MANUAL=1 state; AUTO cannot be selected safely; check the panel"
+
+    def limit(self, channel_id: str) -> Optional[Tuple[float, str]]:
+        watch = self.watch[channel_id]
+        if watch.mode == MODE_OFF:
+            if watch.found_at_sync:
+                return self.sync_grace_seconds, "found OFF after a service/panel (re)start"
+            return self.off_seconds, f"OFF for {self.off_seconds / 60:.0f} min"
+        if watch.mode == MODE_MANUAL:
+            return self.manual_seconds, f"MANUAL for {self.manual_seconds / 60:.0f} min"
+        return None
+
+    def remaining(self, channel_id: str, now: float) -> Optional[float]:
+        """Seconds until the bilge is returned to AUTO, or None."""
+        limit = self.limit(channel_id)
+        watch = self.watch[channel_id]
+        if limit is None or watch.since is None:
+            return None
+        return max(0.0, watch.since + limit[0] - now, watch.next_attempt - now)
+
+    def due(self, channel_id: str, now: float) -> Optional[str]:
+        """The reason to select AUTO now, or None."""
+        limit = self.limit(channel_id)
+        watch = self.watch[channel_id]
+        if limit is None or watch.since is None:
+            return None
+        if now - watch.since < limit[0] or now < watch.next_attempt:
+            return None
+        return limit[1]
+
+    def defer_for_confirmation(self, channel_id: str, until: float) -> int:
+        """The state is being re-queried before acting; returns how many
+        confirmations have been requested in this attempt."""
+        watch = self.watch[channel_id]
+        watch.confirm_requests += 1
+        watch.next_attempt = until
+        return watch.confirm_requests
+
+    def confirmations_requested(self, channel_id: str) -> int:
+        return self.watch[channel_id].confirm_requests
+
+    def confirmation_failed(self, channel_id: str, now: float, reason: str, error: str) -> Optional[str]:
+        """The state could not be re-confirmed: no key is pressed.  Asks
+        again after `retry_seconds`; returns a FAILED event text (once per
+        episode)."""
+        watch = self.watch[channel_id]
+        watch.confirm_requests = 0
+        watch.confirm_failures += 1
+        delay = self.retry_seconds if watch.confirm_failures < BILGE_FAST_RETRIES else self.slow_retry_seconds
+        watch.next_attempt = now + delay
+        watch.reason = reason
+        if watch.failure_reported:
+            return None
+        watch.failure_reported = True
+        return f"FAILED: {reason}; AUTO not selected ({error}); retrying"
+
+    def command_failed(self, channel_id: str, error: str) -> Optional[str]:
+        """A command we issued faulted; returns a FAILED event text to report
+        (once per episode), or None if the command was not ours."""
+        watch = self.watch[channel_id]
+        if not watch.attempts or watch.failure_reported:
+            return None
+        watch.failure_reported = True
+        return f"FAILED: {watch.reason}; could not select AUTO ({error}); retrying"
+
+    def record_attempt(self, channel_id: str, now: float, reason: str,
+                       accepted: bool, error: str = "") -> Optional[str]:
+        """Note an attempt; returns a FAILED event text to report, at most
+        once per episode: the command was refused, or an earlier attempt
+        did not bring the bilge to AUTO."""
+        watch = self.watch[channel_id]
+        repeated = watch.attempts > 0
+        watch.attempts += 1
+        watch.confirm_requests = 0
+        watch.reason = reason
+        delay = self.retry_seconds if watch.attempts < BILGE_FAST_RETRIES else self.slow_retry_seconds
+        watch.next_attempt = now + delay
+        if watch.failure_reported or (accepted and not repeated):
+            return None
+        watch.failure_reported = True
+        detail = error if not accepted else "no AUTO feedback after the previous attempt"
+        return f"FAILED: {reason}; could not select AUTO ({detail}); retrying"

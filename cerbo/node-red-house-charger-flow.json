@@ -4,7 +4,7 @@
     "type": "tab",
     "label": "3rd Party House Charger Control",
     "disabled": false,
-    "info": "Third-party House charger control. Automatic SoC cycles run only on Generator. While the manual override (Relay 1) is ON the flow leaves Relay 2 (charger output) entirely to the user."
+    "info": "Third-party House charger control. Automatic SoC cycles run only on Generator. While the manual override (Relay 1) is ON the flow leaves Relay 2 (charger output) to the user, except that an automatic cycle it switched on itself is ended when the generator is gone or SoC is reached (and not on Shore). Nothing is written to Relay 2 until all inputs are known after a restart."
   },
   {
     "id": "a7e1312e.5108a",
@@ -27,7 +27,11 @@
     "outputs": 1,
     "x": 150,
     "y": 120,
-    "wires": [["de52d159baa66280"]]
+    "wires": [
+      [
+        "de52d159baa66280"
+      ]
+    ]
   },
   {
     "id": "de52d159baa66280",
@@ -35,11 +39,21 @@
     "z": "6e306bc979a46254",
     "name": "SoC -> soc",
     "rules": [
-      {"t": "move", "p": "payload", "pt": "msg", "to": "soc", "tot": "msg"}
+      {
+        "t": "move",
+        "p": "payload",
+        "pt": "msg",
+        "to": "soc",
+        "tot": "msg"
+      }
     ],
     "x": 390,
     "y": 120,
-    "wires": [["95e4c21e3bf0f8a4"]]
+    "wires": [
+      [
+        "95e4c21e3bf0f8a4"
+      ]
+    ]
   },
   {
     "id": "735803b0058a9d5b",
@@ -56,7 +70,10 @@
       "path": "/Relay/0/State",
       "type": "enum",
       "name": "Venus relay 1 state",
-      "enum": {"0": "Open", "1": "Closed"},
+      "enum": {
+        "0": "Open",
+        "1": "Closed"
+      },
       "mode": "both"
     },
     "name": "Charging Override (GX Relay 1)",
@@ -70,7 +87,11 @@
     "debounce": "2000",
     "x": 180,
     "y": 200,
-    "wires": [["985eda33858601ea"]]
+    "wires": [
+      [
+        "985eda33858601ea"
+      ]
+    ]
   },
   {
     "id": "985eda33858601ea",
@@ -78,11 +99,21 @@
     "z": "6e306bc979a46254",
     "name": "Relay 1 -> manualOverride",
     "rules": [
-      {"t": "move", "p": "payload", "pt": "msg", "to": "manualOverride", "tot": "msg"}
+      {
+        "t": "move",
+        "p": "payload",
+        "pt": "msg",
+        "to": "manualOverride",
+        "tot": "msg"
+      }
     ],
     "x": 430,
     "y": 200,
-    "wires": [["95e4c21e3bf0f8a4"]]
+    "wires": [
+      [
+        "95e4c21e3bf0f8a4"
+      ]
+    ]
   },
   {
     "id": "96b11f22fd06be6c",
@@ -117,7 +148,11 @@
     "debounce": "2000",
     "x": 180,
     "y": 280,
-    "wires": [["d216461c39997f3a"]]
+    "wires": [
+      [
+        "d216461c39997f3a"
+      ]
+    ]
   },
   {
     "id": "d216461c39997f3a",
@@ -125,27 +160,127 @@
     "z": "6e306bc979a46254",
     "name": "Active source -> genSource",
     "rules": [
-      {"t": "move", "p": "payload", "pt": "msg", "to": "genSource", "tot": "msg"}
+      {
+        "t": "move",
+        "p": "payload",
+        "pt": "msg",
+        "to": "genSource",
+        "tot": "msg"
+      }
     ],
     "x": 430,
     "y": 280,
-    "wires": [["95e4c21e3bf0f8a4"]]
+    "wires": [
+      [
+        "95e4c21e3bf0f8a4"
+      ]
+    ]
+  },
+  {
+    "id": "c4a1e7d2b9f03a61",
+    "type": "victron-input-relay",
+    "z": "6e306bc979a46254",
+    "service": "com.victronenergy.system/0",
+    "path": "/Relay/1/State",
+    "serviceObj": {
+      "service": "com.victronenergy.system/0",
+      "name": "Venus system",
+      "communityTag": "relay"
+    },
+    "pathObj": {
+      "path": "/Relay/1/State",
+      "type": "enum",
+      "name": "Venus relay 2 state",
+      "enum": {
+        "0": "Open",
+        "1": "Closed"
+      },
+      "mode": "both"
+    },
+    "name": "Charger Relay State (GX Relay 2)",
+    "onlyChanges": false,
+    "roundValues": "no",
+    "rateLimit": 0,
+    "outputs": 1,
+    "conditionalMode": false,
+    "outputTrue": "true",
+    "outputFalse": "false",
+    "debounce": "2000",
+    "x": 180,
+    "y": 360,
+    "wires": [
+      [
+        "5b8d2f1e6a7c9043"
+      ]
+    ]
+  },
+  {
+    "id": "5b8d2f1e6a7c9043",
+    "type": "change",
+    "z": "6e306bc979a46254",
+    "name": "Relay 2 -> relay2",
+    "rules": [
+      {
+        "t": "move",
+        "p": "payload",
+        "pt": "msg",
+        "to": "relay2",
+        "tot": "msg"
+      }
+    ],
+    "x": 430,
+    "y": 360,
+    "wires": [
+      [
+        "95e4c21e3bf0f8a4"
+      ]
+    ]
+  },
+  {
+    "id": "e3f70b6c2d9a4158",
+    "type": "inject",
+    "z": "6e306bc979a46254",
+    "name": "Re-check every 5s",
+    "props": [
+      {
+        "p": "topic",
+        "v": "tick",
+        "vt": "str"
+      }
+    ],
+    "repeat": "5",
+    "crontab": "",
+    "once": true,
+    "onceDelay": 1.0,
+    "topic": "tick",
+    "x": 180,
+    "y": 420,
+    "wires": [
+      [
+        "95e4c21e3bf0f8a4"
+      ]
+    ]
   },
   {
     "id": "95e4c21e3bf0f8a4",
     "type": "function",
     "z": "6e306bc979a46254",
     "name": "ChargerControl - Auto on Generator, Manual Override",
-    "func": "// Third-party house charger control.\n// - Automatic SoC cycles run only on Generator (Victron /Ac/ActiveIn/Source = 2),\n//   starting below 80% SoC and retained until 92%.\n// - Manual override (GX Relay 1) ON: the flow stops writing GX Relay 2, so the\n//   charger is purely manual. Flick Relay 2 on to charge, regardless of AC\n//   source or SoC. Shore detection is shown in the status for diagnostics only.\n// - Manual override OFF: the flow takes Relay 2 back and applies the automatic\n//   state (normally OFF unless an automatic Generator cycle is active).\nlet autoCycleActive = Number(global.get(\"autoCycleActive\")) === 1 ? 1 : 0;\nlet soc = global.get(\"soc\");\nlet manualOverride = Number(global.get(\"manualOverride\")) === 1 ? 1 : 0;\nlet generatorApplied = Number(global.get(\"generatorApplied\")) === 1 ? 1 : 0;\nlet shoreApplied = Number(global.get(\"shoreApplied\")) === 1 ? 1 : 0;\n\nif (msg.soc !== undefined) {\n    soc = Number(msg.soc);\n    global.set(\"soc\", soc);\n}\nif (msg.manualOverride !== undefined) {\n    manualOverride = Number(msg.manualOverride) === 1 ? 1 : 0;\n    global.set(\"manualOverride\", manualOverride);\n}\nif (msg.genSource !== undefined) {\n    const activeSource = Number(msg.genSource);\n    generatorApplied = activeSource === 2 ? 1 : 0;\n    shoreApplied = activeSource === 3 ? 1 : 0;\n    global.set(\"generatorApplied\", generatorApplied);\n    global.set(\"shoreApplied\", shoreApplied);\n}\n\nconst validSoc = soc !== undefined && Number.isFinite(Number(soc));\nif (generatorApplied !== 1 || !validSoc || soc >= 92) {\n    autoCycleActive = 0;\n} else if (soc < 80) {\n    autoCycleActive = 1;\n}\n// Between 80% and 92%, retain only an automatic cycle that actually began\n// below 80%. A manual override does not mutate the automatic-cycle latch.\n\nconst cycleActive = generatorApplied === 1 && autoCycleActive === 1 ? 1 : 0;\nglobal.set(\"autoCycleActive\", autoCycleActive);\nglobal.set(\"cycleActive\", cycleActive);\n\nconst diag = `auto=${autoCycleActive}, generator=${generatorApplied}, shore=${shoreApplied}, SoC=${soc}`;\nif (manualOverride === 1) {\n    // Hands off Relay 2 while the override is ON.\n    node.status({ fill: \"yellow\", shape: \"dot\", text: `MANUAL: Relay 2 left to user, ${diag}` });\n    return null;\n}\n\nmsg.payload = cycleActive;\nmsg.cycleActive = cycleActive;\nmsg.autoCycleActive = autoCycleActive;\nmsg.soc = soc;\nmsg.manualOverride = manualOverride;\nmsg.generatorApplied = generatorApplied;\nmsg.shoreApplied = shoreApplied;\n\nnode.status({\n    fill: cycleActive ? \"green\" : (generatorApplied ? \"blue\" : \"grey\"),\n    shape: cycleActive ? \"dot\" : \"ring\",\n    text: `charger=${cycleActive ? \"ON\" : \"OFF\"}, ${diag}`\n});\nreturn msg;",
+    "func": "// Third-party house charger control (GX Relay 2).\n// - Automatic SoC cycles run only on Generator (/Ac/ActiveIn/Source = 2):\n//   start below 80% SoC, retained until 92%.\n// - Manual override (GX Relay 1) ON: Relay 2 is left to the user -- flick it\n//   on to charge, whatever the AC source or SoC.  One exception: an automatic\n//   cycle the flow itself switched on, and nobody has touched since, is still\n//   switched off once the cycle has ended (generator gone or SoC reached) and\n//   the House has not been on Shore for AUTO_END_HOLD_SECONDS.  Otherwise the\n//   charger would keep running from the inverter, i.e. from the battery it\n//   charges.  On Shore the relay is handed to the user instead.\n// - Manual override OFF: the flow drives Relay 2 to the automatic state.\n// - After a (re)start nothing is written until SoC, Relay 1, Relay 2 and the\n//   active source are all known, so a running charger is never switched off\n//   by a half-initialised flow.  Relay 2 found ON with the override OFF is a\n//   running automatic cycle (only the flow drives Relay 2 then).\n// - An empty or invalid input value (e.g. while systemcalc restarts) is\n//   ignored: the last valid value is kept, and nothing is assumed to be 0.\nconst AUTO_END_HOLD_SECONDS = 10;\nconst RETRY_SECONDS = 10;\nconst now = Date.now();\n\nlet soc = global.get(\"soc\");\nlet manualOverride = global.get(\"manualOverride\");\nlet activeSource = global.get(\"activeSource\");\nlet relay2 = global.get(\"relay2\");\nlet autoCycleActive = Number(global.get(\"autoCycleActive\")) === 1 ? 1 : 0;\nlet autoOwnsRelay = Number(global.get(\"autoOwnsRelay\")) === 1 ? 1 : 0;\nlet lastCommand = global.get(\"lastCommand\");\nlet autoEndSince = global.get(\"autoEndSince\") || null;\nlet lastWriteAt = global.get(\"lastWriteAt\") || null;\nlet started = global.get(\"started\") === true;\n\n// null, \"\", [] and NaN are \"no value\", not 0.\nfunction valid(v) {\n    if (v === null || v === undefined || v === \"\" || Array.isArray(v)) return undefined;\n    const n = Number(v);\n    return Number.isFinite(n) ? n : undefined;\n}\nconst inSoc = valid(msg.soc);\nconst inOverride = valid(msg.manualOverride);\nconst inSource = valid(msg.genSource);\nconst inRelay2 = valid(msg.relay2);\n\nif (inSoc !== undefined) {\n    soc = inSoc;\n}\nif (inOverride !== undefined) {\n    manualOverride = inOverride === 1 ? 1 : 0;\n}\nif (inSource !== undefined) {\n    activeSource = inSource;\n}\nif (inRelay2 !== undefined) {\n    relay2 = inRelay2 === 1 ? 1 : 0;\n    // A Relay 2 value the flow did not write: the user has operated it.\n    if (lastCommand !== undefined && relay2 !== lastCommand) {\n        autoOwnsRelay = 0;\n        lastCommand = undefined;\n    }\n}\n\nconst generatorApplied = activeSource === 2 ? 1 : 0;\nconst shoreApplied = activeSource === 3 ? 1 : 0;\nconst validSoc = soc !== undefined && Number.isFinite(soc);\nconst ready = validSoc && manualOverride !== undefined && activeSource !== undefined && relay2 !== undefined;\n\nfunction save() {\n    global.set(\"soc\", soc);\n    global.set(\"manualOverride\", manualOverride);\n    global.set(\"activeSource\", activeSource);\n    global.set(\"relay2\", relay2);\n    global.set(\"autoCycleActive\", autoCycleActive);\n    global.set(\"autoOwnsRelay\", autoOwnsRelay);\n    global.set(\"lastCommand\", lastCommand);\n    global.set(\"autoEndSince\", autoEndSince);\n    global.set(\"lastWriteAt\", lastWriteAt);\n    global.set(\"started\", started);\n}\n\nif (!ready) {\n    save();\n    node.status({ fill: \"grey\", shape: \"ring\", text: \"waiting for SoC, Relay 1, Relay 2 and AC source\" });\n    return null;\n}\n\nif (!started) {\n    started = true;\n    if (relay2 === 1 && manualOverride === 0) {\n        // Restarted during a cycle: keep it (the latch rules below still apply).\n        autoCycleActive = 1;\n        autoOwnsRelay = 1;\n        lastCommand = 1;\n    }\n}\n\nif (generatorApplied !== 1 || soc >= 92) {\n    autoCycleActive = 0;\n} else if (soc < 80) {\n    autoCycleActive = 1;\n}\n// Between 80% and 92%, retain only an automatic cycle that began below 80%.\nconst cycleActive = generatorApplied === 1 && autoCycleActive === 1 ? 1 : 0;\nglobal.set(\"cycleActive\", cycleActive);\n\nconst diag = `auto=${autoCycleActive}, source=${activeSource}, SoC=${soc}`;\n\nif (manualOverride === 1) {\n    if (autoOwnsRelay === 1 && cycleActive === 0) {\n        if (shoreApplied === 1) {\n            autoOwnsRelay = 0;\n            autoEndSince = null;\n            save();\n            node.status({ fill: \"yellow\", shape: \"dot\", text: `MANUAL: on Shore, Relay 2 handed to user, ${diag}` });\n            return null;\n        }\n        if (relay2 === 0) {\n            // Our OFF has been confirmed: from now on Relay 2 is the user's.\n            autoOwnsRelay = 0;\n            autoEndSince = null;\n            lastCommand = undefined;\n            save();\n            node.status({ fill: \"yellow\", shape: \"dot\", text: `MANUAL: automatic cycle ended, Relay 2 off, ${diag}` });\n            return null;\n        }\n        if (autoEndSince === null) autoEndSince = now;\n        if (now - autoEndSince >= AUTO_END_HOLD_SECONDS * 1000) {\n            // Keep ownership until Relay 2 reports 0, and repeat a write that\n            // got lost; any other Relay 2 change means the user took over.\n            if (lastCommand !== 0 || lastWriteAt === null || now - lastWriteAt >= RETRY_SECONDS * 1000) {\n                lastCommand = 0;\n                lastWriteAt = now;\n                save();\n                node.status({ fill: \"yellow\", shape: \"dot\", text: `MANUAL: automatic cycle ended, switching Relay 2 off, ${diag}` });\n                return { payload: 0, reason: \"automatic cycle ended during manual override\" };\n            }\n            save();\n            node.status({ fill: \"yellow\", shape: \"dot\", text: `MANUAL: waiting for Relay 2 to report off, ${diag}` });\n            return null;\n        }\n    } else {\n        autoEndSince = null;\n    }\n    save();\n    node.status({ fill: \"yellow\", shape: \"dot\", text: `MANUAL: Relay 2 left to user, ${diag}` });\n    return null;\n}\n\nautoEndSince = null;\nautoOwnsRelay = cycleActive;\nlastCommand = cycleActive;\nsave();\nnode.status({\n    fill: cycleActive ? \"green\" : (generatorApplied ? \"blue\" : \"grey\"),\n    shape: cycleActive ? \"dot\" : \"ring\",\n    text: `charger=${cycleActive ? \"ON\" : \"OFF\"}, ${diag}`\n});\nif (relay2 === cycleActive) {\n    return null;  // already there; the Relay 2 input reports any change\n}\n// Re-sent on every input and on the 5 s tick until Relay 2 reports it.\nlastWriteAt = now;\nglobal.set(\"lastWriteAt\", lastWriteAt);\nreturn { payload: cycleActive, cycleActive, autoCycleActive, soc, manualOverride, activeSource };\n",
     "outputs": 1,
     "timeout": 0,
     "noerr": 0,
-    "initialize": "global.set(\"autoCycleActive\", 0);\nglobal.set(\"cycleActive\", 0);\nglobal.set(\"manualOverride\", 0);\nglobal.set(\"generatorApplied\", 0);\nglobal.set(\"shoreApplied\", 0);",
+    "initialize": "// State is rebuilt from the input nodes after a (re)start; see the function.\n// Cleared explicitly so a persistent context store cannot feed stale values.\nfor (const key of [\"soc\", \"manualOverride\", \"activeSource\", \"relay2\", \"autoCycleActive\",\n                   \"autoOwnsRelay\", \"lastCommand\", \"autoEndSince\", \"lastWriteAt\", \"cycleActive\"]) {\n    global.set(key, undefined);\n}\nglobal.set(\"started\", false);\n",
     "finalize": "",
     "libs": [],
     "x": 710,
     "y": 200,
-    "wires": [["9a7a7c1afa8c3653", "cd81790546c7ce35"]]
+    "wires": [
+      [
+        "9a7a7c1afa8c3653",
+        "cd81790546c7ce35"
+      ]
+    ]
   },
   {
     "id": "9a7a7c1afa8c3653",
@@ -161,10 +296,13 @@
       "path": "/Relay/1/State",
       "type": "enum",
       "name": "Venus relay 2 state",
-      "enum": {"0": "Open", "1": "Closed"},
+      "enum": {
+        "0": "Open",
+        "1": "Closed"
+      },
       "mode": "both"
     },
-    "initial": 0,
+    "initial": "",
     "name": "3rd Party Charger On / Off (GX Relay 2)",
     "onlyChanges": false,
     "outputs": 0,

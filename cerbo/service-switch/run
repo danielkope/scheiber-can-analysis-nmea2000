@@ -9,13 +9,16 @@ RUNTIME_CAN_FILE="${RUNTIME_CAN_FILE:-/run/scheiber-can-if}"
 saved_bitrate=""
 saved_tx=""
 saved_rtr=""
+saved_bilge=""
 [ -r "$APP_DIR/CAN_BITRATE" ] && saved_bitrate="$(cat "$APP_DIR/CAN_BITRATE")"
 [ -r "$APP_DIR/SWITCH_TX_ENABLED" ] && saved_tx="$(cat "$APP_DIR/SWITCH_TX_ENABLED")"
 [ -r "$APP_DIR/SWITCH_RTR_ENABLED" ] && saved_rtr="$(cat "$APP_DIR/SWITCH_RTR_ENABLED")"
+[ -r "$APP_DIR/SWITCH_BILGE_AUTO_RESTORE" ] && saved_bilge="$(cat "$APP_DIR/SWITCH_BILGE_AUTO_RESTORE")"
 
 CAN_BITRATE="${CAN_BITRATE:-${saved_bitrate:-250000}}"
 SWITCH_TX_ENABLED="${SWITCH_TX_ENABLED:-${saved_tx:-1}}"
 SWITCH_RTR_ENABLED="${SWITCH_RTR_ENABLED:-${saved_rtr:-1}}"
+SWITCH_BILGE_AUTO_RESTORE="${SWITCH_BILGE_AUTO_RESTORE:-${saved_bilge:-1}}"
 
 modprobe can 2>/dev/null || true
 modprobe can_raw 2>/dev/null || true
@@ -47,5 +50,5 @@ if [ -z "$CAN_IF" ]; then
 fi
 
 echo "scheiber-switch: using $CAN_IF published by scheiber-gx"
-export CAN_IF SWITCH_TX_ENABLED SWITCH_RTR_ENABLED
+export CAN_IF SWITCH_TX_ENABLED SWITCH_RTR_ENABLED SWITCH_BILGE_AUTO_RESTORE
 exec python3 "$SERVICE_SCRIPT"

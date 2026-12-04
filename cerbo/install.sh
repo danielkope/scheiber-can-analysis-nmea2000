@@ -14,9 +14,10 @@ CAN_USB_VENDOR_ID="${CAN_USB_VENDOR_ID:-}"
 CAN_USB_PRODUCT_ID="${CAN_USB_PRODUCT_ID:-}"
 SWITCH_TX_ENABLED="${SWITCH_TX_ENABLED:-1}"
 SWITCH_RTR_ENABLED="${SWITCH_RTR_ENABLED:-1}"
+SWITCH_BILGE_AUTO_RESTORE="${SWITCH_BILGE_AUTO_RESTORE:-1}"
 RAW_BASE="${RAW_BASE:-https://raw.githubusercontent.com/danielkope/scheiber-can-analysis-nmea2000/main/cerbo}"
 SELF_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
-EXPECTED_BRIDGE_SHA256="baa1c3aed2d8595fd2907d21e843e3056276b106046e3dd7d4c182298df7dd98"
+EXPECTED_BRIDGE_SHA256="afc3c66a6ecf0264140ce5cb8c3ade3e2b6245056b6e96dbe9db3504f2d2b273"
 RC_LOCAL="${RC_LOCAL:-/data/rc.local}"
 MAIN_MARKER="# scheiber-gx persistent runit service"
 SWITCH_MARKER="# scheiber-switch persistent runit service"
@@ -45,6 +46,7 @@ case "$CAN_BITRATE" in
 esac
 case "$SWITCH_TX_ENABLED" in 0|1) ;; *) echo "ERROR: SWITCH_TX_ENABLED must be 0 or 1." >&2; exit 1 ;; esac
 case "$SWITCH_RTR_ENABLED" in 0|1) ;; *) echo "ERROR: SWITCH_RTR_ENABLED must be 0 or 1." >&2; exit 1 ;; esac
+case "$SWITCH_BILGE_AUTO_RESTORE" in 0|1) ;; *) echo "ERROR: SWITCH_BILGE_AUTO_RESTORE must be 0 or 1." >&2; exit 1 ;; esac
 
 mkdir -p "$APP_DIR/service" "$APP_DIR/service-switch" "$APP_DIR/service-n2k/log" "$APP_DIR/.install-new"
 STAGE="$APP_DIR/.install-new"
@@ -207,6 +209,7 @@ printf '%s\n' "$CAN_USB_VENDOR_ID" > "$APP_DIR/CAN_USB_VENDOR_ID"
 printf '%s\n' "$CAN_USB_PRODUCT_ID" > "$APP_DIR/CAN_USB_PRODUCT_ID"
 printf '%s\n' "$SWITCH_TX_ENABLED" > "$APP_DIR/SWITCH_TX_ENABLED"
 printf '%s\n' "$SWITCH_RTR_ENABLED" > "$APP_DIR/SWITCH_RTR_ENABLED"
+printf '%s\n' "$SWITCH_BILGE_AUTO_RESTORE" > "$APP_DIR/SWITCH_BILGE_AUTO_RESTORE"
 
 # Install the persistent service links before the first `exit 0`. Older revisions appended the block after `exit 0`, which made it unreachable.
 # Remove any prior marker blocks wherever they occur, then insert one canonical
@@ -321,17 +324,17 @@ except Exception as e:
 done
 
 # Ensure VE.Can NMEA 2000 Gateway is enabled on can1 (NMEA 2000) and disabled on can0 (Scheiber)
-dbus -y com.victronenergy.settings /Settings/Vecan/can1/N2kGatewayEnabled SetValue 1 2>/dev/null || true
-dbus -y com.victronenergy.settings /Settings/Vecan/can0/N2kGatewayEnabled SetValue 0 2>/dev/null || true
-dbus -y com.victronenergy.settings /Settings/Vecan/can1/Forward/tank/90/Description2 SetValue 'Fresh Water' 2>/dev/null || true
-dbus -y com.victronenergy.settings /Settings/Vecan/can1/Forward/tank/90/FluidInstance0 SetValue 0 2>/dev/null || true
-dbus -y com.victronenergy.settings /Settings/Vecan/can1/Forward/tank/90/Instance SetValue 0 2>/dev/null || true
-dbus -y com.victronenergy.settings /Settings/Vecan/can1/Forward/tank/91/Description2 SetValue 'Port Diesel' 2>/dev/null || true
-dbus -y com.victronenergy.settings /Settings/Vecan/can1/Forward/tank/91/FluidInstance0 SetValue 0 2>/dev/null || true
-dbus -y com.victronenergy.settings /Settings/Vecan/can1/Forward/tank/91/Instance SetValue 0 2>/dev/null || true
-dbus -y com.victronenergy.settings /Settings/Vecan/can1/Forward/tank/92/Description2 SetValue 'Starboard Diesel' 2>/dev/null || true
-dbus -y com.victronenergy.settings /Settings/Vecan/can1/Forward/tank/92/FluidInstance0 SetValue 1 2>/dev/null || true
-dbus -y com.victronenergy.settings /Settings/Vecan/can1/Forward/tank/92/Instance SetValue 1 2>/dev/null || true
+dbus -y com.victronenergy.settings /Settings/Vecan/can1/N2kGatewayEnabled SetValue 1 >/dev/null 2>&1 || true
+dbus -y com.victronenergy.settings /Settings/Vecan/can0/N2kGatewayEnabled SetValue 0 >/dev/null 2>&1 || true
+dbus -y com.victronenergy.settings /Settings/Vecan/can1/Forward/tank/90/Description2 SetValue 'Fresh Water' >/dev/null 2>&1 || true
+dbus -y com.victronenergy.settings /Settings/Vecan/can1/Forward/tank/90/FluidInstance0 SetValue 0 >/dev/null 2>&1 || true
+dbus -y com.victronenergy.settings /Settings/Vecan/can1/Forward/tank/90/Instance SetValue 0 >/dev/null 2>&1 || true
+dbus -y com.victronenergy.settings /Settings/Vecan/can1/Forward/tank/91/Description2 SetValue 'Port Diesel' >/dev/null 2>&1 || true
+dbus -y com.victronenergy.settings /Settings/Vecan/can1/Forward/tank/91/FluidInstance0 SetValue 0 >/dev/null 2>&1 || true
+dbus -y com.victronenergy.settings /Settings/Vecan/can1/Forward/tank/91/Instance SetValue 0 >/dev/null 2>&1 || true
+dbus -y com.victronenergy.settings /Settings/Vecan/can1/Forward/tank/92/Description2 SetValue 'Starboard Diesel' >/dev/null 2>&1 || true
+dbus -y com.victronenergy.settings /Settings/Vecan/can1/Forward/tank/92/FluidInstance0 SetValue 1 >/dev/null 2>&1 || true
+dbus -y com.victronenergy.settings /Settings/Vecan/can1/Forward/tank/92/Instance SetValue 1 >/dev/null 2>&1 || true
 if [ -n "$SVC" ]; then
     "$SVC" -t /service/vecan-dbus.can1 2>/dev/null || true
     "$SVC" -t /service/vecan-dbus.can0 2>/dev/null || true
@@ -351,6 +354,7 @@ Scheiber GX services installed.
   CAN bitrate:      $CAN_BITRATE bit/s
   switch CAN TX:    $SWITCH_TX_ENABLED
   switch RTR sync:  $SWITCH_RTR_ENABLED
+  bilge watchdog:   $SWITCH_BILGE_AUTO_RESTORE (OFF/MANUAL -> AUTO)
   node-red flow:    $nodered_status
   bridge SHA-256:   $actual_bridge_sha
   rc.local:         $RC_LOCAL (service block before exit 0)

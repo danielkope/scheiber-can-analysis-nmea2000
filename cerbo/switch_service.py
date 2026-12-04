@@ -54,6 +54,7 @@ from scheiber_switch_protocol import (  # noqa: E402
     KIND_BILGE,
     KIND_BINARY,
     MODE_AUTO,
+    OUTPUT_BY_NUMBER,
     MODE_INVALID,
     MODE_MANUAL,
     MODE_OFF,
@@ -66,6 +67,7 @@ from scheiber_switch_protocol import (  # noqa: E402
     InvalidStateError,
     StateModel,
     UnknownStateError,
+    BilgeAutoRestore,
     bilge_mode_to_dbus,
     build_key_payloads,
     plan_bilge,
@@ -74,7 +76,7 @@ from scheiber_switch_protocol import (  # noqa: E402
 
 DBusGMainLoop(set_as_default=True)
 
-SERVICE_VERSION = "0.1.1"
+SERVICE_VERSION = "0.2.0"
 SERVICE_NAME = "com.victronenergy.switch.scheiber"
 DEVICE_INSTANCE = 55
 PRODUCT_ID = 0xFFFF
@@ -88,6 +90,32 @@ COMMAND_TIMEOUT = float(os.environ.get("SWITCH_COMMAND_TIMEOUT", "4.0"))
 PANEL_STALE_SECONDS = float(os.environ.get("SWITCH_PANEL_STALE", "5.0"))
 RTR_RETRY_SECONDS = float(os.environ.get("SWITCH_RTR_RETRY", "2.0"))
 RTR_MAX_ATTEMPTS = int(os.environ.get("SWITCH_RTR_ATTEMPTS", "5"))
+# Bilge AUTO watchdog: a bilge left OFF or MANUAL is returned to AUTO.
+BILGE_AUTO_RESTORE = os.environ.get("SWITCH_BILGE_AUTO_RESTORE", "1").strip().lower() not in ("0", "false", "no", "off")
+
+
+def env_seconds(name: str, default: float, minimum: float) -> float:
+    """A duration setting; a missing, invalid or too short value uses the default."""
+    try:
+        value = float(os.environ.get(name, default))
+    except ValueError:
+        return default
+    return value if value == value and minimum <= value < float("inf") else default
+
+
+BILGE_OFF_RESTORE_SECONDS = env_seconds("SWITCH_BILGE_OFF_RESTORE", 1800.0, 60.0)
+BILGE_MANUAL_RESTORE_SECONDS = env_seconds("SWITCH_BILGE_MANUAL_RESTORE", 900.0, 60.0)
+BILGE_SYNC_GRACE_SECONDS = env_seconds("SWITCH_BILGE_SYNC_GRACE", 120.0, 30.0)
+BILGE_PAUSE_MAX_MINUTES = 24 * 60
+# Keys toggle, so the watchdog only presses one on a state frame this fresh;
+# otherwise it re-queries the bilge's state frames first (RTR), and never
+# presses on an unconfirmed state.
+BILGE_CONFIRM_SECONDS = 5.0
+BILGE_CONFIRM_WAIT_SECONDS = 2.0
+BILGE_CONFIRM_TRIES = 3
+# Someone else's key event (a person at the panel, another controller): the
+# watchdog waits this long so it does not toggle together with them.
+BILGE_KEY_HOLDOFF_SECONDS = 5.0
 
 DATA_DIR = os.environ.get("SCHEIBER_DATA_DIR", "/data/scheiber-gx")
 LOGFILE = os.path.join(DATA_DIR, "switch.log")
@@ -134,6 +162,7 @@ class PendingCommand:
     step_index: int = 0
     step_started: float = 0.0
     release_sent: bool = False
+    origin: str = "dbus"  # "watchdog" for the bilge AUTO watchdog's commands
 
     @property
     def active_step(self) -> CommandStep:
@@ -158,6 +187,17 @@ class ScheiberSwitchService:
         self.next_rtr_at = 0.0
         self.last_missing_count = len(STATE_IDS)
         self.last_status_write = 0.0
+        self.bilge_channels = [channel for channel in CHANNELS if channel.kind == KIND_BILGE]
+        self.bilge_restore = BilgeAutoRestore(
+            off_seconds=BILGE_OFF_RESTORE_SECONDS,
+            manual_seconds=BILGE_MANUAL_RESTORE_SECONDS,
+            sync_grace_seconds=BILGE_SYNC_GRACE_SECONDS,
+        )
+        self.bilge_paused_until: Optional[float] = None
+        self.bilge_events: Dict[str, str] = {channel.channel_id: "" for channel in self.bilge_channels}
+        self.state_frame_seen: Dict[int, float] = {}
+        self.last_key_event: Optional[float] = None
+        self.last_watchdog_error = float("-inf")
 
         self.log("=" * 64)
         self.log(f"Scheiber native switch service V{SERVICE_VERSION}")
@@ -166,6 +206,14 @@ class ScheiberSwitchService:
         self.log(f"CAN commands  : {'ENABLED' if TX_ENABLED else 'DISABLED'}")
         self.log(f"RTR sync      : {'ENABLED' if RTR_ENABLED else 'DISABLED'}")
         self.log("Control method: 0x04001808 momentary key events; no direct output forcing")
+        if self.bilge_watchdog_enabled():
+            self.log(
+                f"Bilge AUTO watchdog: OFF {BILGE_OFF_RESTORE_SECONDS / 60:.0f} min, "
+                f"MANUAL {BILGE_MANUAL_RESTORE_SECONDS / 60:.0f} min, "
+                f"found OFF at (re)start {BILGE_SYNC_GRACE_SECONDS / 60:.0f} min"
+            )
+        else:
+            self.log("Bilge AUTO watchdog: DISABLED")
         self.log("=" * 64)
 
         self.setup_dbus()
@@ -238,6 +286,18 @@ class ScheiberSwitchService:
             "faulted_channels": sorted(self.faulted_channels),
             "last_command_error": dict(self.last_command_error),
             "auto_preferences": dict(self.auto_preferences),
+            "bilge_auto_restore": {
+                "enabled": self.bilge_watchdog_enabled(),
+                "paused_for_seconds": (
+                    None if self.bilge_paused_until is None
+                    else round(self.bilge_paused_until - time.monotonic())
+                ),
+                "restore_in_seconds": {
+                    channel.channel_id: self.bilge_restore.remaining(channel.channel_id, time.monotonic())
+                    for channel in self.bilge_channels
+                },
+                "last_event": dict(self.bilge_events),
+            },
             "state": self.model.snapshot(),
             "updated": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         }
@@ -304,6 +364,11 @@ class ScheiberSwitchService:
             service.add_path(f"{base}/Scheiber/RunningKnown", 0)
             service.add_path(f"{base}/Scheiber/CommandPending", 0)
             service.add_path(f"{base}/Scheiber/LastCommandError", "")
+            if channel.kind == KIND_BILGE:
+                # Seconds until the watchdog selects AUTO (-1: not scheduled),
+                # and its last action ("<time> RESTORED: ..." / "FAILED: ...").
+                service.add_path(f"{base}/Scheiber/AutoRestoreIn", -1)
+                service.add_path(f"{base}/Scheiber/AutoRestoreEvent", "")
 
         for signal_name, display_name, group, labels in RUNNING_INPUTS:
             base = self.input_base(signal_name)
@@ -324,6 +389,11 @@ class ScheiberSwitchService:
         service.add_path("/Scheiber/TxEnabled", int(TX_ENABLED))
         service.add_path("/Scheiber/RtrEnabled", int(RTR_ENABLED))
         service.add_path("/Scheiber/PanelAlive", 0)
+        service.add_path("/Scheiber/BilgeAutoRestore/Enabled", int(self.bilge_watchdog_enabled()))
+        service.add_path(
+            "/Scheiber/BilgeAutoRestore/PauseMinutes", 0, writeable=True,
+            onchangecallback=self.on_bilge_pause_write,
+        )
         service.add_path("/Scheiber/SynchronizedOutputCount", 0)
         service.add_path("/Scheiber/SynchronizedOutputs", "")
         service.add_path("/Scheiber/PendingCommand", "")
@@ -371,6 +441,107 @@ class ScheiberSwitchService:
         self.log(f"Auto ownership for {channel_id} -> {requested}")
         self.refresh_dbus()
         return True
+
+    @staticmethod
+    def bilge_watchdog_enabled() -> bool:
+        return BILGE_AUTO_RESTORE and TX_ENABLED
+
+    def on_bilge_pause_write(self, _path: str, value: object) -> bool:
+        """Pause the bilge watchdog for N minutes (0 resumes).  Never persisted:
+        a forgotten pause ends by itself and with any restart."""
+        try:
+            minutes = int(value)
+        except Exception:
+            return False
+        if not 0 <= minutes <= BILGE_PAUSE_MAX_MINUTES:
+            return False
+        if minutes == 0:
+            self.bilge_paused_until = None
+            self.log("Bilge AUTO watchdog resumed")
+        else:
+            self.bilge_paused_until = time.monotonic() + minutes * 60.0
+            self.log(f"Bilge AUTO watchdog paused for {minutes} min")
+        return True
+
+    def run_bilge_watchdog(self, now: float) -> None:
+        if self.bilge_paused_until is not None and now >= self.bilge_paused_until:
+            self.bilge_paused_until = None
+            self.log("Bilge AUTO watchdog pause ended")
+        paused = self.bilge_paused_until is not None
+        active = self.bilge_watchdog_enabled() and not paused
+        keys_quiet = self.last_key_event is None or now - self.last_key_event >= BILGE_KEY_HOLDOFF_SECONDS
+        for channel in self.bilge_channels:
+            channel_id = channel.channel_id
+            known = self.connected and self.model.channel_known(channel)
+            mode = self.model.bilge_mode(channel) if known else MODE_UNKNOWN
+            event = self.bilge_restore.observe(channel_id, mode, now)
+            if event:
+                self.publish_bilge_event(channel, event)
+            if active:
+                invalid = self.bilge_restore.invalid_report(channel_id, now)
+                if invalid:
+                    self.publish_bilge_event(channel, invalid)
+            if active and self.pending is None and keys_quiet:
+                reason = self.bilge_restore.due(channel_id, now)
+                if reason is not None and not self.bilge_state_confirmed(channel, reason, now):
+                    reason = None
+                if reason is not None:
+                    self.log(f"Bilge AUTO watchdog: {channel_id} {reason}; selecting AUTO")
+                    accepted = self.request_bilge(channel, MODE_AUTO)
+                    if accepted and self.pending is not None and self.pending.channel_id == channel_id:
+                        self.pending.origin = "watchdog"
+                    failure = self.bilge_restore.record_attempt(
+                        channel_id, now, reason, accepted, self.last_command_error[channel_id]
+                    )
+                    if failure:
+                        self.publish_bilge_event(channel, failure)
+            remaining = self.bilge_restore.remaining(channel_id, now) if active else None
+            if self.service is not None:
+                # 10 s steps: no D-Bus signal on every tick.
+                published = -1 if remaining is None else int(-(-remaining // 10) * 10)
+                self.service[f"{self.output_base(channel)}/Scheiber/AutoRestoreIn"] = published
+        if self.service is not None:
+            pause_minutes = 0 if not paused else int(-(-(self.bilge_paused_until - now) // 60))
+            self.service["/Scheiber/BilgeAutoRestore/PauseMinutes"] = pause_minutes
+
+    def bilge_state_confirmed(self, channel: Channel, reason: str, now: float) -> bool:
+        """True when the bilge's state frames are fresh enough to press a key.
+
+        Otherwise asks the panel for them (RTR) and defers the attempt.  A key
+        is never pressed on an unconfirmed state: after BILGE_CONFIRM_TRIES
+        unanswered queries (or with RTR disabled) the attempt is reported as
+        failed and the state is asked for again later.
+        """
+        state_ids = {OUTPUT_BY_NUMBER[number].state_can_id for number in channel.physical_outputs}
+        if all(now - self.state_frame_seen.get(can_id, float("-inf")) <= BILGE_CONFIRM_SECONDS
+               for can_id in state_ids):
+            return True
+        channel_id = channel.channel_id
+        error = None
+        if not RTR_ENABLED:
+            error = "state cannot be confirmed: RTR state queries are disabled"
+        elif self.bilge_restore.confirmations_requested(channel_id) >= BILGE_CONFIRM_TRIES:
+            error = "the panel did not answer state queries"
+        if error is not None:
+            self.log(f"Bilge AUTO watchdog: {channel_id} not pressed: {error}")
+            failure = self.bilge_restore.confirmation_failed(channel_id, now, reason, error)
+            if failure:
+                self.publish_bilge_event(channel, failure)
+            return False
+        for can_id in sorted(state_ids):
+            try:
+                self.send_can(can_id, remote=True, dlc=8)
+            except Exception as exc:
+                self.log(f"Bilge AUTO watchdog: state query 0x{can_id:08X} failed: {exc}")
+        self.bilge_restore.defer_for_confirmation(channel_id, now + BILGE_CONFIRM_WAIT_SECONDS)
+        return False
+
+    def publish_bilge_event(self, channel: Channel, event: str) -> None:
+        text = f"{datetime.now().strftime('%Y-%m-%d %H:%M:%S')} {event}"
+        self.bilge_events[channel.channel_id] = text
+        self.log(f"Bilge AUTO watchdog: {channel.channel_id} {event}")
+        if self.service is not None:
+            self.service[f"{self.output_base(channel)}/Scheiber/AutoRestoreEvent"] = text
 
     def request_binary(self, channel: Channel, target: bool) -> bool:
         if self.pending is not None:
@@ -493,6 +664,9 @@ class ScheiberSwitchService:
             self.last_alive = now
         if not self.connected:
             self.set_connected(True)
+        if can_id == SWITCH_EVENT_ID:
+            # Our own key events are not received (CAN_RAW_RECV_OWN_MSGS=0).
+            self.last_key_event = now
         try:
             changed_outputs, changed_running = self.model.apply(can_id, data)
         except ValueError as exc:
@@ -501,6 +675,9 @@ class ScheiberSwitchService:
             if self.service is not None:
                 self.service["/Scheiber/LastError"] = message
             return
+        if can_id in STATE_IDS:
+            # Only a decoded frame confirms the state the watchdog acts on.
+            self.state_frame_seen[can_id] = now
         if changed_outputs:
             rendered = ", ".join(
                 f"{number}={'ON' if self.model.outputs[number] else 'OFF'}" for number in changed_outputs
@@ -629,7 +806,12 @@ class ScheiberSwitchService:
         self.log(f"COMMAND FAULT {channel_id}: {reason}")
         self.faulted_channels.add(channel_id)
         self.last_command_error[channel_id] = reason
+        origin = self.pending.origin
         self.pending = None
+        if origin == "watchdog":
+            failure = self.bilge_restore.command_failed(channel_id, reason)
+            if failure:
+                self.publish_bilge_event(CHANNEL_BY_ID[channel_id], failure)
         if self.service is not None:
             self.service["/Scheiber/LastError"] = f"{channel_id}: {reason}"
         self.update_pending_paths()
@@ -765,6 +947,14 @@ class ScheiberSwitchService:
         if self.pending is not None and now - self.pending.step_started > COMMAND_TIMEOUT:
             self.fail_pending(f"no matching output-state feedback within {COMMAND_TIMEOUT:.1f} s")
         self.query_missing_states()
+        try:
+            self.run_bilge_watchdog(now)
+        except Exception as exc:
+            # An exception would remove this GLib timer for good (and with it
+            # panel-stale detection and command timeouts): log and carry on.
+            if now - self.last_watchdog_error >= 60.0:
+                self.last_watchdog_error = now
+                self.log(f"ERROR: bilge AUTO watchdog: {exc!r}")
         if now - self.last_status_write >= 5.0:
             self.last_status_write = now
             self.write_status()

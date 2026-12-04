@@ -156,6 +156,149 @@ class SwitchProtocolTests(unittest.TestCase):
         self.assertEqual(protocol.plan_binary(navigation, False, True)[0].key_code, 0x03)
 
 
+class BilgeAutoRestoreTests(unittest.TestCase):
+    PORT = "bilge_port"
+
+    def make(self):
+        return protocol.BilgeAutoRestore(off_seconds=1800, manual_seconds=900, sync_grace_seconds=120)
+
+    def test_watches_both_bilges_only(self):
+        self.assertEqual(set(self.make().watch), {"bilge_port", "bilge_starboard"})
+
+    def test_off_found_at_sync_gets_the_short_grace(self):
+        w = self.make()
+        w.observe(self.PORT, protocol.MODE_OFF, 0.0)
+        self.assertIsNone(w.due(self.PORT, 119.0))
+        self.assertEqual(w.remaining(self.PORT, 100.0), 20.0)
+        self.assertIn("(re)start", w.due(self.PORT, 120.0))
+
+    def test_off_selected_while_watched_gets_thirty_minutes(self):
+        w = self.make()
+        w.observe(self.PORT, protocol.MODE_AUTO, 0.0)
+        w.observe(self.PORT, protocol.MODE_OFF, 10.0)
+        self.assertIsNone(w.due(self.PORT, 10.0 + 1799))
+        self.assertEqual(w.due(self.PORT, 10.0 + 1800), "OFF for 30 min")
+
+    def test_manual_and_transient_invalid(self):
+        w = self.make()
+        w.observe(self.PORT, protocol.MODE_AUTO, 0.0)
+        w.observe(self.PORT, protocol.MODE_INVALID, 5.0)  # mid key sequence
+        self.assertIsNone(w.due(self.PORT, 10_000.0))
+        w.observe(self.PORT, protocol.MODE_MANUAL, 5.3)
+        self.assertIsNone(w.due(self.PORT, 5.3 + 899))
+        self.assertEqual(w.due(self.PORT, 5.3 + 900), "MANUAL for 15 min")
+
+    def test_auto_and_unknown_are_never_acted_on(self):
+        w = self.make()
+        for mode in (protocol.MODE_AUTO, protocol.MODE_UNKNOWN):
+            w.observe(self.PORT, mode, 0.0)
+            self.assertIsNone(w.due(self.PORT, 1e6))
+            self.assertIsNone(w.remaining(self.PORT, 1e6))
+
+    def test_reconnect_restarts_the_clock_as_a_sync(self):
+        w = self.make()
+        w.observe(self.PORT, protocol.MODE_AUTO, 0.0)
+        w.observe(self.PORT, protocol.MODE_UNKNOWN, 50.0)
+        w.observe(self.PORT, protocol.MODE_OFF, 60.0)
+        self.assertIsNotNone(w.due(self.PORT, 180.0))
+
+    def test_success_is_reported_and_resets(self):
+        w = self.make()
+        w.observe(self.PORT, protocol.MODE_OFF, 0.0)
+        reason = w.due(self.PORT, 120.0)
+        self.assertIsNone(w.record_attempt(self.PORT, 120.0, reason, accepted=True))
+        event = w.observe(self.PORT, protocol.MODE_AUTO, 120.3)
+        self.assertTrue(event.startswith("RESTORED: found OFF"))
+        # Switched OFF again by hand: a new 30-minute episode, no stale retries.
+        self.assertIsNone(w.observe(self.PORT, protocol.MODE_OFF, 200.0))
+        self.assertIsNone(w.due(self.PORT, 200.0 + 1799))
+
+    def test_failures_are_reported_once_and_retried_with_backoff(self):
+        w = self.make()
+        w.observe(self.PORT, protocol.MODE_OFF, 0.0)
+        failure = w.record_attempt(self.PORT, 120.0, "r", accepted=False, error="refused")
+        self.assertIn("FAILED", failure)
+        self.assertIn("refused", failure)
+        self.assertIsNone(w.due(self.PORT, 179.0))
+        self.assertIsNotNone(w.due(self.PORT, 180.0))
+        self.assertIsNone(w.record_attempt(self.PORT, 180.0, "r", accepted=True))
+        self.assertIsNone(w.command_failed(self.PORT, "timeout"))  # already reported
+        w.record_attempt(self.PORT, 240.0, "r", accepted=True)
+        self.assertIsNone(w.due(self.PORT, 240.0 + 599))  # third failure: slow retries
+        self.assertIsNotNone(w.due(self.PORT, 240.0 + 600))
+
+    def test_command_fault_of_our_attempt_is_reported(self):
+        w = self.make()
+        self.assertIsNone(w.command_failed(self.PORT, "timeout"))  # not ours
+        w.observe(self.PORT, protocol.MODE_OFF, 0.0)
+        w.record_attempt(self.PORT, 120.0, "r", accepted=True)
+        self.assertIn("timeout", w.command_failed(self.PORT, "timeout"))
+
+    def test_confirmation_requests_defer_and_count(self):
+        w = self.make()
+        w.observe(self.PORT, protocol.MODE_OFF, 0.0)
+        self.assertEqual(w.defer_for_confirmation(self.PORT, 122.0), 1)
+        self.assertIsNone(w.due(self.PORT, 121.0))
+        self.assertIsNotNone(w.due(self.PORT, 122.0))
+        w.record_attempt(self.PORT, 122.0, "r", accepted=True)
+        self.assertEqual(w.confirmations_requested(self.PORT), 0)
+
+
+    def test_unconfirmed_state_is_reported_and_asked_again(self):
+        w = self.make()
+        w.observe(self.PORT, protocol.MODE_OFF, 0.0)
+        for _ in range(3):
+            w.defer_for_confirmation(self.PORT, 120.0)
+        failure = w.confirmation_failed(self.PORT, 130.0, "r", "no answer")
+        self.assertIn("AUTO not selected (no answer)", failure)
+        self.assertEqual(w.confirmations_requested(self.PORT), 0)
+        self.assertIsNone(w.due(self.PORT, 189.0))
+        self.assertIsNotNone(w.due(self.PORT, 190.0))
+        self.assertIsNone(w.confirmation_failed(self.PORT, 190.0, "r", "no answer"))  # once
+
+
+    def test_short_outage_with_same_mode_continues_the_episode(self):
+        w = self.make()
+        w.observe(self.PORT, protocol.MODE_AUTO, 0.0)
+        w.observe(self.PORT, protocol.MODE_OFF, 10.0)        # chosen while watched
+        w.observe(self.PORT, protocol.MODE_UNKNOWN, 300.0)   # bus glitch
+        w.observe(self.PORT, protocol.MODE_OFF, 307.0)
+        self.assertIsNone(w.due(self.PORT, 307.0 + 200))     # not the 2 min grace
+        self.assertEqual(w.due(self.PORT, 10.0 + 1800), "OFF for 30 min")
+
+    def test_long_outage_or_changed_mode_is_a_sync(self):
+        for gap, mode in ((120.0, protocol.MODE_OFF), (7.0, protocol.MODE_MANUAL)):
+            w = self.make()
+            w.observe(self.PORT, protocol.MODE_AUTO, 0.0)
+            w.observe(self.PORT, protocol.MODE_OFF, 10.0)
+            w.observe(self.PORT, protocol.MODE_UNKNOWN, 300.0)
+            w.observe(self.PORT, mode, 300.0 + gap)
+            if mode == protocol.MODE_OFF:
+                self.assertIsNotNone(w.due(self.PORT, 300.0 + gap + 120))
+            else:
+                self.assertIsNone(w.due(self.PORT, 300.0 + gap + 899))
+
+    def test_invalid_is_reported_once_after_the_grace(self):
+        w = self.make()
+        w.observe(self.PORT, protocol.MODE_INVALID, 0.0)
+        self.assertIsNone(w.invalid_report(self.PORT, 119.0))
+        self.assertIn("invalid", w.invalid_report(self.PORT, 120.0))
+        self.assertIsNone(w.invalid_report(self.PORT, 500.0))
+        self.assertIsNone(w.due(self.PORT, 1e6))
+
+    def test_unanswered_confirmations_back_off(self):
+        w = self.make()
+        w.observe(self.PORT, protocol.MODE_OFF, 0.0)
+        t = 120.0
+        for _ in range(2):
+            w.confirmation_failed(self.PORT, t, "r", "no answer")
+            t += 60.0
+            self.assertIsNotNone(w.due(self.PORT, t))
+        w.confirmation_failed(self.PORT, t, "r", "no answer")
+        self.assertIsNone(w.due(self.PORT, t + 599))
+        self.assertIsNotNone(w.due(self.PORT, t + 600))
+
+
 class RuntimeSourceTests(unittest.TestCase):
     def test_service_source_safety_guards(self):
         source = (ROOT / "cerbo" / "switch_service.py").read_text(encoding="utf-8")
@@ -166,6 +309,16 @@ class RuntimeSourceTests(unittest.TestCase):
         self.assertNotIn("0x02361808", source)
         self.assertNotIn("CMD_S_TOR", source)
         self.assertIn("no matching output-state feedback", source)
+        # The bilge watchdog presses a toggling key only on a confirmed state.
+        self.assertIn("def bilge_state_confirmed", source)
+        self.assertIn("self.bilge_state_confirmed(channel, reason, now)", source)
+        self.assertNotIn("using last known state", source)
+        # Freshness only from a decoded frame; hold off after others' keys.
+        self.assertLess(source.index("self.model.apply(can_id, data)"),
+                        source.index("self.state_frame_seen[can_id] = now"))
+        self.assertIn("BILGE_KEY_HOLDOFF_SECONDS", source)
+        self.assertIn('if origin == "watchdog":', source)
+        self.assertIn('"/Scheiber/BilgeAutoRestore/PauseMinutes"', source)
 
     def test_native_paths_and_running_inputs_are_present(self):
         source = (ROOT / "cerbo" / "switch_service.py").read_text(encoding="utf-8")

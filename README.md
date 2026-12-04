@@ -57,8 +57,8 @@ The complete canonical runtime source is checked in directly as [`cerbo/bridge.p
 Current bridge:
 
 ```text
-version 5.11.0
-SHA-256 baa1c3aed2d8595fd2907d21e843e3056276b106046e3dd7d4c182298df7dd98
+version 5.12.1
+SHA-256 afc3c66a6ecf0264140ce5cb8c3ade3e2b6245056b6e96dbe9db3504f2d2b273
 ```
 
 ### Fresh install or update
@@ -266,6 +266,15 @@ These analysis scripts remain passive/read-only.
 python3 scripts/scheiber_sim.py --list
 python3 scripts/scheiber_sim.py
 python3 scripts/scheiber_sim.py shore_first_query_lost --log
+```
+
+Scenarios built with `with_manager=True` add a model of Victron's generator manager (`dbus-generator`): manual and automatic runs, manager restarts, and its initial `/Start=0`. The simulated generator then obeys the bridge's START/STOP frames. These cover manager-restart recovery, a Cerbo reboot during a run, and a STOP requested while CAN is down.
+
+`scripts/bilge_sim.py` does the same for the bilge alarms, end to end: a simulated Multibloc V8 panel sends the bilge output-state and pump-activity frames, the real `cerbo/switch_service.py` decodes them, and every D-Bus change the bilge Node-RED flow subscribes to is fed into the real flow (`scripts/nodered_flow_runner.js` runs it node by node along its wires, including the 5 s tick). Each scenario runs with the D-Bus changes delivered in both orders, because Node-RED gives no ordering guarantee between input nodes. The simulated panel also answers the switch service's key events and state queries, so the bilge AUTO watchdog is exercised end to end: found OFF after a reboot, switched OFF or left in MANUAL, a panel that ignores keys or state queries, a stale OFF state that must not be toggled, and a maintenance pause. Needs Node.js.
+
+```bash
+python3 scripts/bilge_sim.py --list
+python3 scripts/bilge_sim.py manual_to_off --log
 ```
 
 `capture_replay` replays the real 229 s capture through the bridge. A scenario marked `@known_issue` documents an open bug and is reported as an expected failure; none is open at the moment. All scenarios also run in the unit-test suite (`python3 -m unittest discover -s tests`).

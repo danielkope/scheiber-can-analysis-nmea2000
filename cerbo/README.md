@@ -50,6 +50,16 @@ AUTO, pumping      Auto + On
 MANUAL             On
 ```
 
+A bilge is not left out of AUTO: the switch service returns it to AUTO after
+30 minutes OFF, 15 minutes MANUAL, or 2 minutes when it is found OFF after a
+service start, Cerbo reboot or panel reconnect. It presses the AUTO key only
+on a freshly confirmed state, and Node-RED shows a notification for every
+restore or failure. Pause it for maintenance with
+`dbus -y com.victronenergy.switch.scheiber /Scheiber/BilgeAutoRestore/PauseMinutes SetValue 120`
+(minutes; ends by itself); install with `SWITCH_BILGE_AUTO_RESTORE=0` to
+disable it. Details: [`../docs/SWITCH_SERVICE_HANDOVER.md`](../docs/SWITCH_SERVICE_HANDOVER.md)
+section 6.1.
+
 Actual activity comes from `0x02141808`, not from the selected mode. It is also
 published as a separate read-only activity card for each bilge.
 
@@ -114,11 +124,62 @@ cerbo/install.sh                    transactional installer/updater
 cerbo/uninstall.sh                  disables both services
 ```
 
-The telemetry bridge is version `5.11.0`, with canonical SHA-256:
+The telemetry bridge is version `5.12.1`, with canonical SHA-256:
 
 ```text
-baa1c3aed2d8595fd2907d21e843e3056276b106046e3dd7d4c182298df7dd98
+afc3c66a6ecf0264140ce5cb8c3ade3e2b6245056b6e96dbe9db3504f2d2b273
 ```
+
+## Deploy from this checkout (recommended)
+
+From a Mac or Linux machine on the boat's network, run:
+
+```sh
+scripts/deploy_cerbo.sh              # check, confirm, back up, upload, install, verify
+scripts/deploy_cerbo.sh --status     # health report only
+scripts/deploy_cerbo.sh --dry-run    # show what would run on the Cerbo
+```
+
+The script deploys exactly the files in this checkout's `cerbo/` folder,
+including uncommitted changes. It shows the branch, commit and number of
+uncommitted files before asking to continue, and records them on the Cerbo in
+`/data/scheiber-gx/DEPLOYED_FROM`. In order it:
+
+1. runs local checks and the unit tests, then refuses to go on while Victron
+   has a generator run active (genset `/Start=1` or `ManualStart=1`), because
+   the installer restarts the bridge (see "Startup resynchronization" in
+   `docs/GENERATOR_LIFECYCLE.md`). For a false run, press Stop on the Victron
+   Generator page first; `--allow-generator-run` deploys during a real run
+   anyway;
+2. backs up the installed package and the Node-RED flows to
+   `/data/scheiber-gx-backups` (the newest 5 are kept);
+3. uploads `cerbo/` to `/data/scheiber-gx-installer`;
+4. runs `install.sh` with this vessel's settings (pinned USB serial,
+   250 kbit/s, switch TX/RTR on, bilge watchdog on). The installer never falls
+   back to downloading from GitHub;
+5. prints service status, D-Bus health and recent log lines.
+
+Authentication uses one SSH connection for all steps. It tries, in order:
+
+- an SSH key;
+- the password in `ssh.pass` at the repository root;
+- typing the password once.
+
+`ssh.pass` is git-ignored and should be readable only by you:
+
+```sh
+chmod 600 ssh.pass
+```
+
+The password reaches `ssh` through `SSH_ASKPASS`, so it never appears on a
+command line or in the environment. No `sshpass` is needed. A key is still
+better than a stored password. Add your public key to
+`/data/home/root/.ssh/authorized_keys` on the Cerbo, and the password file is
+then no longer used.
+
+Override the host or vessel settings with environment variables, for example
+`CERBO_HOST=192.168.1.50` or `SWITCH_BILGE_AUTO_RESTORE=0` (see
+`scripts/deploy_cerbo.sh --help`).
 
 ## Fresh installation or update with curl
 
@@ -224,8 +285,10 @@ The repository includes ready-to-use Node-RED flows installed automatically when
 - Tracks authoritative running status for Port & Starboard bilges via `/GenericInput/bilge_{port,starboard}_running/Value` (`0x02141808`).
 - **2-Minute Warning**: Emits Venus GUI Warning if continuous pumping exceeds 2 minutes.
 - **5-Minute Critical Alarm**: Emits Venus GUI Critical Alarm (potential water ingress) if continuous pumping exceeds 5 minutes. (Never stops the pump automatically).
-- **Mode OFF Anomaly**: Immediate critical alarm if a bilge pump is running while its GX switch is in `OFF` mode.
+- **Mode OFF Anomaly**: Critical alarm if a bilge pump keeps running for 10 s while its switch is `OFF` (or Scheiber reports an invalid mode). The 10 s hold avoids false alarms on a normal switch-off, where the mode changes before the running input drops. The mode comes from `/SwitchableOutput/bilge_{port,starboard}/Scheiber/Mode`: `State`/`Auto` alone cannot tell OFF-while-running from MANUAL (both are `State=1, Auto=0`).
+- A 5 s tick re-checks both pumps, so the 2- and 5-minute alarms fire even when no new input arrives.
 - **Frequent Cycling Warning**: Alerts if a bilge cycles 4 or more times within a 60-minute window.
+- **AUTO watchdog events**: a warning when the switch service has returned a bilge to AUTO, a critical alarm when it could not (`/SwitchableOutput/bilge_{port,starboard}/Scheiber/AutoRestoreEvent`). A value arriving within 15 s of a deploy is treated as history and not notified.
 ### 3. AC Power & Inverter Routing Matrix (`node-red-ac-power-flow.json`)
 - Tracks the vessel's 230V AC distribution topology (House Panel vs Air Conditioning Panel).
 - Publishes the normally-enabled MasterVolt 2000W fallback separately from whether it is currently supplying the House bus. Shared `0x02140898` ramp markers update inverter enable state only outside Shore/Generator transfers.
@@ -233,9 +296,13 @@ The repository includes ready-to-use Node-RED flows installed automatically when
 - Emits real-time state object to Node-RED debug dashboard and automation logic.
 
 ### 4. Third-Party House Charger (`node-red-house-charger-flow.json`)
-- Automatic cycles run only on Generator (Victron `/Ac/ActiveIn/Source` = `2`): a cycle starts below 80% SoC and is retained to 92%. An invalid SoC or a non-Generator source ends it.
+- Automatic cycles run only on Generator (Victron `/Ac/ActiveIn/Source` = `2`): a cycle starts below 80% SoC and is retained to 92%. A non-Generator source ends it.
+- An empty or invalid input value (SoC, Relay 1, Relay 2 or source, e.g. while systemcalc restarts) is ignored and the last valid value is kept. In particular an empty Relay 1 is never read as "override OFF", which would switch a manual charge off.
 - Manual override (GX Relay 1) ON: the flow stops writing GX Relay 2, so the third-party charger is purely manual. Switch Relay 2 on to charge, regardless of AC source or SoC.
-- Manual override OFF: the flow takes Relay 2 back and applies the automatic state, which normally switches the charger OFF unless an automatic Generator cycle is active.
+  - One exception: if the override is switched ON while an automatic cycle has Relay 2 ON, and nobody touches Relay 2 afterwards, the flow still ends that cycle when the generator is gone or SoC reaches 92% (after 10 s off Generator, re-checked every 5 s; the OFF is repeated every 10 s until Relay 2 reports it). Otherwise the charger would keep running from the inverter, that is from the battery it charges. If the House goes to Shore instead, Relay 2 is handed to the user and stays ON.
+  - The flow tells its own Relay 2 writes from the user's through the Relay 2 state input (`/Relay/1/State`).
+- Manual override OFF: the flow takes Relay 2 back and applies the automatic state, which normally switches the charger OFF unless an automatic Generator cycle is active. It writes Relay 2 only when it differs from that state.
+- After a Node-RED (re)start or deploy, nothing is written to Relay 2 until SoC, Relay 1, Relay 2 and the AC source are all known (the output node has no initial value, and `initialize` clears the flow's stored values so a persistent context store cannot supply stale ones). Relay 2 found ON with the override OFF is taken as a running automatic cycle and kept while its rules allow.
 - The node status shows `generator=` / `shore=` source detection for diagnostics; shore detection does not gate charging.
 
 Read [`../docs/AC_POWER_AND_INVERTERS.md`](../docs/AC_POWER_AND_INVERTERS.md) for the complete 230V AC distribution, Scheiber transfer contactors, and inverter architecture.

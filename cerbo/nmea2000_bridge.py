@@ -3,10 +3,17 @@
 
 Publishes:
   1. PGN 127508 (Battery Status) for Port Starter, Starboard Starter, and Generator Starter batteries.
-  2. PGN 127501 (Binary Switch Bank Status) for all 15 Scheiber Multibloc V8 switch channels.
+  2. PGN 127501 (Binary Switch Bank Status), bank instance 1, for the ten
+     channels of the native switch service (SWITCH_CHANNELS below).
   3. PGN 60928 (ISO Address Claim), PGN 126464 (PGN List), PGN 126996 (Product Information), PGN 126998 (Configuration Information).
 Consumes:
-  1. PGN 127502 (Binary Switch Bank Control) from B&G Zeus3 chartplotter and updates D-Bus switch states.
+  1. PGN 127502 (Binary Switch Bank Control) for bank instance 1 from the
+     B&G Zeus3, written to the switch service's /SwitchableOutput/<id>/State.
+     Bilge channels are status only: a State write selects MANUAL/OFF, so a
+     chartplotter toggle could silently disable AUTO bilge pumping.
+
+The interface must never be the Scheiber bus: startup refuses an interface
+equal to the one the scheiber-gx service resolved (/run/scheiber-can-if).
 
 Tank PGN 127505 is deliberately not published here. Venus OS exports the native
 tank D-Bus services to NMEA 2000 as Water 0, Fuel 0, and Fuel 1.
@@ -37,7 +44,29 @@ BATTERY_PGN_DEFS = [
 ]
 
 SWITCH_SERVICE = "com.victronenergy.switch.scheiber"
-NUM_SWITCH_CHANNELS = 15
+BUSITEM_IFACE = "com.victronenergy.BusItem"
+# Bank 1: the NAC-3 autopilot uses bank 0.
+SWITCH_BANK_INSTANCE = 1
+# NMEA 2000 indicator (0-based; the Zeus shows it as channel index + 1) ->
+# switch-service channel id, and whether 127502 commands may change it.
+SWITCH_CHANNELS = (
+    ("electronics", True),
+    ("deck_floodlight", True),
+    ("navigation_lights", True),
+    ("anchor_light", True),
+    ("steaming_light", True),
+    ("bilge_port", False),
+    ("bilge_starboard", False),
+    ("fresh_water_pump", True),
+    ("fridge_unit", True),
+    ("lighting", True),
+)
+NUM_SWITCH_CHANNELS = len(SWITCH_CHANNELS)
+SWITCH_INDEX_BY_ID = {cid: i for i, (cid, _ctl) in enumerate(SWITCH_CHANNELS)}
+SWITCH_REFRESH_SECONDS = 5.0
+
+SCHEIBER_CAN_FILE = os.environ.get("RUNTIME_CAN_FILE", "/run/scheiber-can-if")
+SCHEIBER_CAN_WAIT_SECONDS = 30.0
 
 # Linux SocketCAN error-frame definitions from <linux/can/error.h>.
 CAN_ERR_FLAG = 0x20000000
@@ -49,7 +78,90 @@ CAN_ERR_CRTL_RX_PASSIVE = 0x10
 CAN_ERR_CRTL_TX_PASSIVE = 0x20
 CAN_ERR_CRTL_ACTIVE = 0x40
 CAN_RAW_ERR_FILTER = getattr(socket, "CAN_RAW_ERR_FILTER", 2)
-ENOBUFS_LOG_INTERVAL = 60.0
+ERROR_LOG_INTERVAL = 60.0
+# Send errors meaning "the network is not there"; pause like ENOBUFS.
+LINK_DOWN_ERRNOS = {errno.ENETDOWN, errno.ENETUNREACH, errno.EIO}
+# The netdev was unregistered (e.g. a USB adapter unplugged): the socket is
+# unbound for good, so exit and let runit restart the service.
+DEVICE_GONE_ERRNOS = {errno.ENODEV, errno.ENXIO}
+# Received traffic resumes TX at most this often.  Each resume re-claims the
+# address, so a controller that keeps failing sends (ENOBUFS while frames
+# still arrive) must not cause a claim per received frame.
+RESUME_RETRY_SECONDS = 2.0
+TRAFFIC_RESUME = "valid CAN traffic received"
+
+
+def binary_value(val):
+    """D-Bus value -> 1, 0 or None (empty/invalid)."""
+    if val is None:
+        return None
+    try:
+        return 1 if int(val) == 1 else 0
+    except (TypeError, ValueError):
+        return None
+
+
+def switch_state_path(channel_id):
+    return "/SwitchableOutput/{}/State".format(channel_id)
+
+
+def switch_known_path(channel_id):
+    return "/SwitchableOutput/{}/Scheiber/Known".format(channel_id)
+
+
+def switch_channel_from_path(path):
+    """'/SwitchableOutput/<id>/State' -> N2K indicator index, else None."""
+    parts = str(path).strip("/").split("/")
+    if len(parts) == 3 and parts[0] == "SwitchableOutput" and parts[2] == "State":
+        return SWITCH_INDEX_BY_ID.get(parts[1])
+    return None
+
+
+def switch_known_channel_from_path(path):
+    """'/SwitchableOutput/<id>/Scheiber/Known' -> N2K indicator index, else None."""
+    parts = str(path).strip("/").split("/")
+    if len(parts) == 4 and parts[0] == "SwitchableOutput" and parts[2:] == ["Scheiber", "Known"]:
+        return SWITCH_INDEX_BY_ID.get(parts[1])
+    return None
+    return None
+
+
+def check_not_scheiber_interface(iface, runtime_file=None,
+                                 wait_seconds=SCHEIBER_CAN_WAIT_SECONDS, sleep=time.sleep,
+                                 clock=time.monotonic):
+    """Refuse to run NMEA 2000 on the Scheiber bus.
+
+    USB CAN adapters may enumerate differently from boot to boot; the
+    scheiber-gx service publishes the Scheiber interface it resolved.  Waits
+    up to wait_seconds for that file.  Returns the Scheiber interface name
+    (or None if unknown); raises SystemExit if it equals iface.
+    """
+    runtime_file = runtime_file or SCHEIBER_CAN_FILE
+    deadline = clock() + wait_seconds
+    while True:
+        try:
+            with open(runtime_file, "r", encoding="utf-8") as f:
+                scheiber = f.read().strip() or None
+        except OSError:
+            scheiber = None
+        if scheiber is not None or clock() >= deadline:
+            break
+        sleep(1.0)
+    if scheiber is None:
+        print(
+            f"[N2K Bridge] WARNING: {runtime_file} not found; cannot confirm that "
+            f"{iface} is not the Scheiber bus",
+            flush=True,
+        )
+    elif scheiber == iface:
+        print(
+            f"[N2K Bridge] FATAL: {iface} is the Scheiber CAN bus this boot "
+            f"({runtime_file}); refusing to transmit NMEA 2000 on it",
+            flush=True,
+        )
+        sleep(10.0)  # runit restarts us; avoid a tight restart loop
+        raise SystemExit(1)
+    return scheiber
 
 
 def build_name_u64(uniq_id, mfg_code, dev_inst, dev_func, dev_class, sys_inst, ind_grp):
@@ -76,7 +188,7 @@ def encode_pgn127508_battery(inst, voltage_v, seq_id=0):
     )
 
 
-def encode_pgn127501_switch_bank(switch_states, bank_inst=0):
+def encode_pgn127501_switch_bank(switch_states, bank_inst=SWITCH_BANK_INSTANCE):
     raw_bits = bytearray(7)
     for i in range(7):
         raw_bits[i] = 0xFF  # Default all 4 switches in this byte to 11 (Not Installed)
@@ -84,6 +196,8 @@ def encode_pgn127501_switch_bank(switch_states, bank_inst=0):
     for ch in range(min(len(switch_states), NUM_SWITCH_CHANNELS)):
         byte_idx = ch // 4
         bit_offset = (ch % 4) * 2
+        if switch_states[ch] is None:
+            continue  # unknown: leave 11 (unavailable)
         state = 0x01 if switch_states[ch] == 1 else 0x00
         raw_bits[byte_idx] &= ~(0x03 << bit_offset)
         raw_bits[byte_idx] |= (state << bit_offset)
@@ -138,7 +252,7 @@ def encode_pgn126996_product_info(model_id="Scheiber Switch Gateway", sw_ver="v2
     return payload
 
 
-def encode_pgn126998_config_info(desc1="Starter Batteries", desc2="15-Ch Digital Switching", mfg_info="Victron / Scheiber Gateway"):
+def encode_pgn126998_config_info(desc1="Starter Batteries", desc2="10-Ch Digital Switching", mfg_info="Victron / Scheiber Gateway"):
     """Encode PGN 126998 Configuration Information (variable length)."""
     def encode_str_field(s):
         b = s.encode("utf-8", errors="replace")
@@ -182,22 +296,38 @@ class Nmea2000Bridge:
         )
         self.name_bytes = struct.pack("<Q", self.name_u64)
         
-        self.switch_states = [0] * NUM_SWITCH_CHANNELS
+        # None = unknown (published as "unavailable") until read from D-Bus.
+        # The switch service publishes State=0 for an output whose physical
+        # state it does not know, so /Scheiber/Known gates the State value.
+        self.switch_states = [None] * NUM_SWITCH_CHANNELS
+        self.switch_values = [None] * NUM_SWITCH_CHANNELS
+        self.switch_known = [False] * NUM_SWITCH_CHANNELS
         self.last_battery_pub = 0.0
         self.last_switch_pub = 0.0
+        self.last_switch_refresh = 0.0
+        self.last_error_log = {}
         self.seq_id = 0
         self.fast_seq = 0
         self.tx_paused = False
         self.tx_paused_since = None
         self.tx_pause_reason = None
         self.tx_skipped = 0
-        self.last_enobufs_log = float("-inf")
+        self.last_resume = float("-inf")
+        self.last_resume_log = float("-inf")
+        self.resumes_quiet = 0
         
+        check_not_scheiber_interface(self.iface)
         self.init_socket()
         self.claim_address(dest=0xFF, verbose=True)
         self.init_dbus_watch()
-        
-        self.GLib.io_add_watch(self.sock.fileno(), self.GLib.IO_IN, self.on_can_frame)
+
+        # IO_ERR/IO_HUP must be watched: a raw socket on a downed netdev
+        # reports POLLERR, and an unwatched condition makes GLib spin.
+        self.GLib.io_add_watch(
+            self.sock.fileno(),
+            self.GLib.IO_IN | self.GLib.IO_ERR | self.GLib.IO_HUP,
+            self.on_can_frame,
+        )
         self.GLib.timeout_add(500, self.timer_tick)
         print(f"[N2K Bridge] Initialized on {self.iface} with preferred address {self.addr}", flush=True)
 
@@ -232,49 +362,74 @@ class Nmea2000Bridge:
             if e.errno == errno.ENOBUFS:
                 self.pause_transmission("SocketCAN ENOBUFS")
                 return False
-            print(f"[N2K Bridge] Error sending CAN frame 0x{can_id:08X}: {e}", flush=True)
+            if e.errno in DEVICE_GONE_ERRNOS:
+                self.exit_for_restart("send failed: {}".format(errno.errorcode.get(e.errno, e.errno)))
+                return False
+            if e.errno in LINK_DOWN_ERRNOS:
+                self.pause_transmission("SocketCAN {}".format(errno.errorcode.get(e.errno, e.errno)))
+                return False
+            self.log_rate_limited("tx", f"[N2K Bridge] Error sending CAN frame 0x{can_id:08X}: {e}")
             return False
         except Exception as e:
-            print(f"[N2K Bridge] Error sending CAN frame 0x{can_id:08X}: {e}", flush=True)
+            self.log_rate_limited("tx", f"[N2K Bridge] Error sending CAN frame 0x{can_id:08X}: {e}")
             return False
+
+    def log_rate_limited(self, key, text):
+        log = self.__dict__.setdefault("last_error_log", {})
+        now = time.monotonic()
+        last = log.get(key)
+        if last is not None and now - last < ERROR_LOG_INTERVAL:
+            return
+        log[key] = now
+        print(text, flush=True)
+
+    def exit_for_restart(self, reason):
+        print(f"[N2K Bridge] FATAL: {self.iface} is gone ({reason}); exiting for runit restart", flush=True)
+        os._exit(1)
 
     def pause_transmission(self, reason):
         """Pause custom TX until SocketCAN reports or delivers healthy traffic."""
-        now = time.monotonic()
         newly_paused = not self.tx_paused
         if newly_paused:
             self.tx_paused = True
-            self.tx_paused_since = now
+            self.tx_paused_since = time.monotonic()
             self.tx_pause_reason = reason
             self.tx_skipped = 0
-
-        if reason == "SocketCAN ENOBUFS":
-            if now - self.last_enobufs_log < ENOBUFS_LOG_INTERVAL:
-                return
-            self.last_enobufs_log = now
-
-        if newly_paused or reason == "SocketCAN ENOBUFS":
-            print(
-                f"[N2K Bridge] Pausing NMEA 2000 TX on {self.iface}: {reason}; "
-                "waiting for healthy CAN traffic",
-                flush=True,
-            )
+        # One line per reason per minute, however often the bus flaps.
+        self.log_rate_limited(
+            "pause:" + reason,
+            f"[N2K Bridge] Pausing NMEA 2000 TX on {self.iface}: {reason}; "
+            "waiting for healthy CAN traffic",
+        )
 
     def resume_transmission(self, trigger):
         """Resume after a controller-active event or a successfully received frame."""
         if not self.tx_paused:
             return
         now = time.monotonic()
+        if trigger == TRAFFIC_RESUME and now - self.last_resume < RESUME_RETRY_SECONDS:
+            return
+        self.last_resume = now
         paused_for = now - self.tx_paused_since if self.tx_paused_since is not None else 0.0
-        print(
-            f"[N2K Bridge] Resuming NMEA 2000 TX on {self.iface}: {trigger}; "
-            f"paused {paused_for:.1f}s, skipped {self.tx_skipped} frame(s)",
-            flush=True,
-        )
+        verbose = now - self.last_resume_log >= ERROR_LOG_INTERVAL
+        if verbose:
+            quiet = f" ({self.resumes_quiet} more since the last report)" if self.resumes_quiet else ""
+            print(
+                f"[N2K Bridge] Resuming NMEA 2000 TX on {self.iface}: {trigger}; "
+                f"paused {paused_for:.1f}s, skipped {self.tx_skipped} frame(s){quiet}",
+                flush=True,
+            )
+            self.last_resume_log = now
+            self.resumes_quiet = 0
+        else:
+            self.resumes_quiet += 1
         self.tx_paused = False
         self.tx_paused_since = None
         self.tx_pause_reason = None
         self.tx_skipped = 0
+        # A claim sent (or skipped) while the network was down may never have
+        # been seen; claim again before publishing from this address.
+        self.claim_address(dest=0xFF, verbose=verbose)
 
     def handle_can_error(self, raw_can_id, payload):
         """Apply TX gating from Linux SocketCAN controller error frames."""
@@ -293,8 +448,11 @@ class Nmea2000Bridge:
     def send_fast_packet(self, pgn, payload_bytes, priority=6, dest=0xFF):
         """Transmit Fast-Packet NMEA 2000 multi-frame PGN."""
         pf = (pgn >> 8) & 0xFF
+        dp = (pgn >> 16) & 0x01
         if pf < 240:
-            can_id_base = (priority << 26) | (pf << 16) | ((dest & 0xFF) << 8) | self.addr
+            # PDU1 (addressed): keep the data-page bit -- without it PGN
+            # 126464 (0x1EE00) goes out as 60928 (0x0EE00), an address claim.
+            can_id_base = (priority << 26) | (dp << 24) | (pf << 16) | ((dest & 0xFF) << 8) | self.addr
         else:
             can_id_base = (priority << 26) | (pgn << 8) | self.addr
             
@@ -320,28 +478,52 @@ class Nmea2000Bridge:
     def claim_address(self, dest=0xFF, verbose=False):
         # PGN 60928 (0x00EE00): Priority 6, Broadcast -> 0x18EEFFxx
         can_id = (6 << 26) | (0xEE << 16) | ((dest & 0xFF) << 8) | self.addr
-        self.send_can_frame(can_id, self.name_bytes)
+        sent = self.send_can_frame(can_id, self.name_bytes)
         self.claimed = True
         if verbose:
-            print(f"[N2K Bridge] Claimed NMEA 2000 address {self.addr} (0x{self.addr:02X}) on {self.iface}", flush=True)
+            if sent:
+                print(f"[N2K Bridge] Claimed NMEA 2000 address {self.addr} (0x{self.addr:02X}) on {self.iface}", flush=True)
+            else:
+                # TX is paused (e.g. nothing else powered on the network):
+                # resume_transmission() claims again once traffic returns.
+                print(f"[N2K Bridge] Address claim for {self.addr} (0x{self.addr:02X}) on {self.iface} "
+                      "not sent (TX paused); will claim when the network answers", flush=True)
 
     def init_dbus_watch(self):
         self.refresh_switch_states()
+        # Only the switch service's own PropertiesChanged signals.
         self.bus.add_signal_receiver(
             self.on_dbus_property_change,
             signal_name="PropertiesChanged",
+            dbus_interface=BUSITEM_IFACE,
+            bus_name=SWITCH_SERVICE,
             path_keyword="path",
-            sender_keyword="sender"
         )
 
     def refresh_switch_states(self):
-        for ch in range(NUM_SWITCH_CHANNELS):
+        """Read every mapped channel; also the fallback for missed signals."""
+        changed = False
+        for ch, (channel_id, _controllable) in enumerate(SWITCH_CHANNELS):
             try:
-                obj = self.bus.get_object(SWITCH_SERVICE, f"/{ch}/State")
-                val = obj.GetValue(dbus_interface="com.victronenergy.BusItem")
-                self.switch_states[ch] = 1 if int(val) == 1 else 0
+                obj = self.bus.get_object(SWITCH_SERVICE, switch_state_path(channel_id))
+                self.switch_values[ch] = binary_value(obj.GetValue(dbus_interface=BUSITEM_IFACE))
+                known_obj = self.bus.get_object(SWITCH_SERVICE, switch_known_path(channel_id))
+                self.switch_known[ch] = binary_value(known_obj.GetValue(dbus_interface=BUSITEM_IFACE)) == 1
             except Exception:
-                pass
+                # Switch service absent or path missing: unknown.
+                self.switch_values[ch] = None
+                self.switch_known[ch] = False
+            changed |= self.update_switch_state(ch)
+        self.last_switch_refresh = time.monotonic()
+        return changed
+
+    def update_switch_state(self, ch):
+        """Recompute the published state of one channel; True if it changed."""
+        new_val = self.switch_values[ch] if self.switch_known[ch] else None
+        if self.switch_states[ch] == new_val:
+            return False
+        self.switch_states[ch] = new_val
+        return True
 
     def on_dbus_property_change(self, *args, **kwargs):
         path = kwargs.get("path", "")
@@ -351,17 +533,20 @@ class Nmea2000Bridge:
         elif len(args) >= 1 and isinstance(args[0], dict):
             changed = args[0]
             
-        val = changed.get("Value", None)
-        if val is not None and path and path.startswith("/"):
-            parts = path.strip("/").split("/")
-            if len(parts) >= 2 and parts[0].isdigit() and parts[1] == "State":
-                ch = int(parts[0])
-                if 0 <= ch < NUM_SWITCH_CHANNELS:
-                    new_val = 1 if int(val) == 1 else 0
-                    if self.switch_states[ch] != new_val:
-                        self.switch_states[ch] = new_val
-                        print(f"[N2K Bridge] Switch channel {ch} changed to {new_val}; publishing PGN 127501", flush=True)
-                        self.publish_switch_bank_status()
+        if "Value" not in changed:
+            return
+        ch = switch_channel_from_path(path)
+        if ch is not None:
+            self.switch_values[ch] = binary_value(changed["Value"])
+        else:
+            ch = switch_known_channel_from_path(path)
+            if ch is None:
+                return
+            self.switch_known[ch] = binary_value(changed["Value"]) == 1
+        if self.update_switch_state(ch):
+            new_val = self.switch_states[ch]
+            print(f"[N2K Bridge] Switch {SWITCH_CHANNELS[ch][0]} (channel {ch}) -> {new_val}; publishing PGN 127501", flush=True)
+            self.publish_switch_bank_status()
 
     def publish_battery_status(self):
         """Publish PGN 127508 (Battery Status) for each starter battery."""
@@ -377,7 +562,7 @@ class Nmea2000Bridge:
                 pass
         self.seq_id = (self.seq_id + 1) & 0xFF
 
-    def publish_switch_bank_status(self, bank_inst=1):
+    def publish_switch_bank_status(self, bank_inst=SWITCH_BANK_INSTANCE):
         """Publish PGN 127501 (Binary Switch Bank Status) for Bank 1 (avoiding NAC-3 Bank 0 collision)."""
         payload = encode_pgn127501_switch_bank(self.switch_states, bank_inst)
         # Standard N2K priority for PGN 127501 is 3 (0x0DF20Dxx)
@@ -387,22 +572,45 @@ class Nmea2000Bridge:
     def handle_switch_bank_control(self, payload):
         """Handle incoming PGN 127502 (Binary Switch Bank Control) from B&G Zeus3."""
         bank_inst, commands = decode_pgn127502_switch_control(payload)
-        if bank_inst not in (0, 1):
+        # Only our bank: bank 0 belongs to the NAC-3.
+        if bank_inst != SWITCH_BANK_INSTANCE:
             return
-            
+
         for ch, cmd in commands.items():
-            # 00 = Turn OFF, 01 = Turn ON
-            if cmd in (0x00, 0x01):
-                target_state = cmd
-                if self.switch_states[ch] != target_state:
-                    print(f"[N2K Bridge] Received N2K Switch Bank Control for channel {ch} -> {target_state}", flush=True)
-                    try:
-                        obj = self.bus.get_object(SWITCH_SERVICE, f"/{ch}/State")
-                        obj.SetValue(self.dbus.Int32(target_state), dbus_interface="com.victronenergy.BusItem")
-                    except Exception as e:
-                        print(f"[N2K Bridge] Failed to set D-Bus switch {ch}: {e}", flush=True)
+            # 00 = Turn OFF, 01 = Turn ON, 11 = no change
+            if cmd not in (0x00, 0x01):
+                continue
+            channel_id, controllable = SWITCH_CHANNELS[ch]
+            target_state = cmd
+            if self.switch_states[ch] == target_state:
+                continue
+            if not controllable:
+                print(f"[N2K Bridge] Ignored N2K command for status-only channel {channel_id} -> {target_state}", flush=True)
+                continue
+            print(f"[N2K Bridge] Received N2K Switch Bank Control: {channel_id} (channel {ch}) -> {target_state}", flush=True)
+            try:
+                obj = self.bus.get_object(SWITCH_SERVICE, switch_state_path(channel_id))
+                obj.SetValue(self.dbus.Int32(target_state), dbus_interface=BUSITEM_IFACE)
+            except Exception as e:
+                print(f"[N2K Bridge] Failed to set D-Bus switch {channel_id}: {e}", flush=True)
 
     def on_can_frame(self, fd, condition):
+        if condition & self.GLib.IO_HUP:
+            print(f"[N2K Bridge] FATAL: {self.iface} socket hung up; exiting for runit restart", flush=True)
+            os._exit(1)
+        if condition & self.GLib.IO_ERR:
+            # Reading SO_ERROR clears the pending socket error (e.g. ENETDOWN),
+            # so poll stops reporting it; pause TX until traffic returns.
+            try:
+                err = self.sock.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR)
+            except OSError:
+                err = 0
+            if err in DEVICE_GONE_ERRNOS:
+                self.exit_for_restart("socket error {}".format(errno.errorcode.get(err, err)))
+                return False
+            self.pause_transmission("socket error {}".format(errno.errorcode.get(err, err)))
+            if not condition & self.GLib.IO_IN:
+                return True
         try:
             data, _ = self.sock.recvfrom(64)
             if len(data) < 16:
@@ -414,7 +622,7 @@ class Nmea2000Bridge:
 
             # Own-message reception is disabled. A valid received frame proves
             # that the physical NMEA network is available again.
-            self.resume_transmission("valid CAN traffic received")
+            self.resume_transmission(TRAFFIC_RESUME)
 
             can_id = raw_can_id & 0x1FFFFFFF
             pf = (can_id >> 16) & 0xFF
@@ -458,20 +666,39 @@ class Nmea2000Bridge:
                     self.addr = (self.addr + 1) if self.addr < 250 else 100
                     print(f"[N2K Bridge] Address conflict with 0x{remote_name:016X}; changing address to {self.addr}", flush=True)
                     self.claim_address(dest=0xFF, verbose=True)
+                else:
+                    # We win (lower NAME has priority): ISO 11783-5 requires
+                    # the winner to re-send its claim so the other node moves.
+                    print(f"[N2K Bridge] Address {self.addr} contested by weaker NAME 0x{remote_name:016X}; re-claiming", flush=True)
+                    self.claim_address(dest=0xFF)
                     
             # PGN 127502 (Binary Switch Bank Control - 0x1F20E)
             elif pgn == 127502 and (dest == self.addr or dest == 0xFF):
                 self.handle_switch_bank_control(payload[:8])
                 
-        except Exception as e:
+        except BlockingIOError:
             pass
+        except OSError as e:
+            # A pending socket error surfaced on recv (e.g. ENETDOWN).
+            if e.errno in DEVICE_GONE_ERRNOS:
+                self.exit_for_restart("receive failed: {}".format(errno.errorcode.get(e.errno, e.errno)))
+                return False
+            self.pause_transmission("socket error {}".format(errno.errorcode.get(e.errno, e.errno)))
+        except Exception as e:
+            self.log_rate_limited("rx", f"[N2K Bridge] Error handling CAN frame: {e!r}")
         return True
 
     def timer_tick(self):
+        now = time.monotonic()
+
+        # Fallback for missed PropertiesChanged signals (e.g. the switch
+        # service restarted).  Runs while paused too, so state is current
+        # when transmission resumes.
+        if now - self.last_switch_refresh >= SWITCH_REFRESH_SECONDS:
+            self.refresh_switch_states()
+
         if self.tx_paused:
             return True
-
-        now = time.monotonic()
         
         # Publish batteries every 1.0s (1.0 Hz)
         if now - self.last_battery_pub >= 1.0:

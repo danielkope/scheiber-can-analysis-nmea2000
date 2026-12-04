@@ -260,6 +260,63 @@ where the ON LED illuminates while the pump is actually pumping.
 An unexpected `mode=OFF` plus `running=1` is deliberately visible and should be
 raised as an anomaly alarm.
 
+### 6.1 Bilge AUTO watchdog
+
+A bilge must not silently stay out of AUTO. Since switch-service 0.2.0 the
+service returns a bilge to AUTO by itself:
+
+| Bilge found | Returned to AUTO after |
+|---|---|
+| OFF, selected while the service was watching | 30 min |
+| OFF, first seen at a (re)synchronisation: service start, Cerbo reboot, panel reconnect | 2 min |
+| MANUAL (forced pumping) | 15 min |
+
+A panel outage shorter than a minute that ends in the same mode is a bus
+glitch, not a restart: an OFF the user chose keeps its 30 minutes. AUTO and
+UNKNOWN (panel offline) are never acted on. INVALID (`AUTO=0, MANUAL=1`) cannot
+be commanded safely; after 2 minutes it is reported as a failure instead.
+MANUAL -> AUTO does not stop pumping that is needed: in AUTO the float switch
+still runs the pump whenever there is water.
+
+The watchdog uses the normal feedback-gated bilge command (OFF -> AUTO is one
+AUTO key event, MANUAL -> AUTO one MANUAL key event, exactly as a GX Auto
+write). Because Scheiber keys toggle, it presses a key only when a state frame
+for that bilge is less than 5 s old. Otherwise it first asks the panel for the
+bilge's state frames (RTR); only a frame that decodes counts. If the panel
+does not answer, no key is pressed: the attempt is reported as failed and the
+state is asked for again, every minute for three tries, then every 10 minutes.
+A command that gets no AUTO feedback is retried the same way, each time after
+a fresh state frame. The watchdog also waits until 5 s after anyone else's key
+event (someone at the panel), so it does not toggle together with a person.
+It shares the service's single command slot: a GX, Node-RED or NMEA 2000
+write arriving during its 0.4 s command is refused like any concurrent write.
+
+D-Bus (`com.victronenergy.switch.scheiber`):
+
+```text
+/SwitchableOutput/bilge_{port,starboard}/Scheiber/AutoRestoreIn    seconds until AUTO is selected (10 s steps), -1 = not scheduled
+/SwitchableOutput/bilge_{port,starboard}/Scheiber/AutoRestoreEvent "<time> RESTORED: ..." or "<time> FAILED: ..."
+/Scheiber/BilgeAutoRestore/Enabled                                 1 unless SWITCH_BILGE_AUTO_RESTORE=0 or CAN TX is disabled
+/Scheiber/BilgeAutoRestore/PauseMinutes                            writable: pause for N minutes (max 1440), 0 resumes
+```
+
+The Node-RED bilge flow turns each event into a GUI notification: "Returned
+To AUTO" as a warning, "Not In AUTO" as an alarm.
+
+To keep a bilge OFF on purpose (pump maintenance), pause the watchdog, for
+example for two hours:
+
+```sh
+dbus -y com.victronenergy.switch.scheiber /Scheiber/BilgeAutoRestore/PauseMinutes SetValue 120
+```
+
+The pause is not stored: it ends by itself, and with any service restart, so a
+forgotten pause cannot leave the bilges off. A bilge that has been OFF longer
+than 30 minutes when the pause ends is returned to AUTO at once. Install with
+`SWITCH_BILGE_AUTO_RESTORE=0` to disable the watchdog permanently. Its actions
+are logged in `switch.log` (`Bilge AUTO watchdog: ...`) and summarised under
+`bilge_auto_restore` in `switch-status.json`.
+
 ## 7. Fresh-water pressure pump semantics
 
 Output 10 means the pressure system is enabled. It does not mean the motor
@@ -386,6 +443,23 @@ For one side at a time:
 
 Do not enable unattended bilge alarm automation until this test is recorded.
 
+### Bilge AUTO watchdog
+
+With someone aboard, for one side at a time:
+
+1. select OFF for the bilge on the panel;
+2. restart the switch service: `svc -t /service/scheiber-switch`;
+3. within about 2 minutes `switch.log` shows `Bilge AUTO watchdog: ...
+   selecting AUTO`, one `CAN key press bilge_..._auto`, and
+   `CAN command confirmed`;
+4. confirm the panel and the GX row show AUTO, and that the GX shows the
+   "Returned To AUTO" notification;
+5. repeat from MANUAL (takes 15 minutes) and confirm a single MANUAL key event
+   lands in AUTO, not OFF.
+
+If anything other than AUTO results, install with `SWITCH_BILGE_AUTO_RESTORE=0`
+until it is understood.
+
 ## 11. Node-RED follow-on
 
 Node-RED must write D-Bus, not CAN. The switch service remains the only CAN
@@ -450,7 +524,9 @@ The generator/telemetry service can remain running independently.
 - Never establish a baseline by turning every circuit off.
 - Never flatten a bilge into a single boolean.
 - Never infer motor activity from mode when `0x02141808` is available.
-- Never automatically repeat an unconfirmed toggle command.
+- Never automatically repeat an unconfirmed toggle command. (The bilge AUTO
+  watchdog presses a key only after a state frame less than 5 s old shows the
+  bilge still out of AUTO.)
 - Never choose the first `canN` when USB identity is ambiguous.
 - Never use direct output forcing without separate evidence and safety review.
 - Preserve Scheiber interlocks and treat CAN state frames as authoritative.

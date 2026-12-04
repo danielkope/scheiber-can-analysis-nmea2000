@@ -12,6 +12,11 @@ Simulated Scheiber nodes put the panel's known frames on that bus:
     (0x005A1020) with the start / stop / dropout timing seen in the captures.
   * Optionally a replay of a real candump capture.
 
+With with_manager=True a small model of Victron's dbus-generator
+(startstop1) drives the bridge's /Start path: ManualStart, an automatic
+condition, its startup /Start=0 write, and vedbus skipping unchanged writes.
+The simulated generator then obeys the bridge's START/STOP frames.
+
 The "Victron side" view shows what Venus OS would see: the acsystem
 ActiveInput, the systemcalc /Ac/ActiveIn/Source it produces (via the
 Scheiber systemcalc patch: Source = Type of the active input), the genset
@@ -228,7 +233,11 @@ class SimBus:
     def put(self, frame):
         can_id, _rtr, _data = unpack_frame(frame)
         # Frames sent while no bridge is listening are lost, as on a real bus.
-        if self.sim.bridge is not None and can_id in B.CAN_FILTER_IDS:
+        if (
+            self.sim.bridge is not None
+            and self.sim.bridge.can is not None
+            and can_id in B.CAN_FILTER_IDS
+        ):
             self.socket.rx.append(frame)
         for node in self.nodes:
             node.on_bus_frame(frame)
@@ -331,8 +340,11 @@ class Generator(Node):
     Captured behaviour: state frames (0x02440B88) come from the generator
     controller.  The "generator" frequency (0x005A1020, change-only) and the
     charger AC voltage in 0x00501020 (every ~1.5 s) are measured by a charger
-    on the House bus, so they read 0 whenever the House selector is not on
-    GENERATOR -- even while the engine runs (capture 144.5-168.9 s).
+    on the House bus, so they show whatever feeds the House bus, not the
+    engine: 0 while the selector is OFF -- even with the engine running
+    (capture 144.5-168.9 s) -- and shore power (about 230 V / 50 Hz) while it
+    is on SHORE (field log 2026-12-04, generator off).  Only on GENERATOR do
+    they measure the generator.
     """
 
     def __init__(self, sim, starter_v=13.0):
@@ -340,7 +352,22 @@ class Generator(Node):
         self.engine_hz = 0.0
         self.sent_hz = None
         self.starter_v = starter_v
+        self.epoch = 0  # a new start/stop cancels the previous one's pending events
+        self.running = False  # controller's intent: started and not stopped
         self.sim.every(1.5, self._charger_frame, start=0.05)
+
+    def _later(self, dt, fn):
+        epoch = self.epoch
+        self.sim.after(dt, lambda: fn() if self.epoch == epoch else None)
+
+    def on_bridge_frame(self, can_id, rtr, data):
+        """The controller obeys the bridge's 02460B88 START/STOP commands."""
+        if rtr or can_id != B.GEN_CONTROL_ID or not data:
+            return
+        if data[:1] == B.GEN_START and not self.running:
+            self.start()
+        elif data[:1] == B.GEN_STOP and self.running:
+            self.stop()
 
     @property
     def house_on_generator(self):
@@ -348,7 +375,12 @@ class Generator(Node):
 
     @property
     def observed_hz(self):
-        return self.engine_hz if self.house_on_generator else 0.0
+        """Frequency on the House bus, where the charger measures it."""
+        if self.house_on_generator:
+            return self.engine_hz
+        if self.sim.house is not None and self.sim.house.source == B.SOURCE_SHORE:
+            return 50.0
+        return 0.0
 
     def _state(self, code):
         self.sim.put(B.GEN_STATE_ID, [code])
@@ -375,6 +407,8 @@ class Generator(Node):
 
     def report_off(self):
         """Idle generator as seen on the bus (settled OFF, 0 Hz)."""
+        self.epoch += 1
+        self.running = False
         self._state(0x00)
         self.sent_hz = None
         self._engine(0.0)
@@ -382,32 +416,40 @@ class Generator(Node):
     def start(self, freq_delay=8.8, settled_delay=29.9):
         """Timing from the captured start: 02, 03, 50 Hz after ~9 s, 01 after ~30 s."""
         self.sim.note("generator START")
+        self.epoch += 1
+        self.running = True
         self._state(0x02)
-        self.sim.after(0.7, lambda: self._state(0x03))
-        self.sim.after(freq_delay, lambda: self._engine(50.0))
-        self.sim.after(settled_delay, lambda: self._state(0x01))
+        self._later(0.7, lambda: self._state(0x03))
+        self._later(freq_delay, lambda: self._engine(50.0))
+        self._later(settled_delay, lambda: self._state(0x01))
 
     def start_without_running(self):
         """A start that cranks but never reaches running speed."""
         self.sim.note("generator START (fails to run)")
+        self.epoch += 1
+        self.running = True
         self._state(0x02)
-        self.sim.after(0.7, lambda: self._state(0x03))
+        self._later(0.7, lambda: self._state(0x03))
 
     def stop(self):
         """Captured commanded stop: 05, 04, 40 Hz, 0 Hz; settled OFF (#00) ~60 s later."""
         self.sim.note("generator STOP")
+        self.epoch += 1
+        self.running = False
         self._state(0x05)
-        self.sim.after(0.2, lambda: self._state(0x04))
-        self.sim.after(0.8, lambda: self._engine(40.0))
-        self.sim.after(2.3, lambda: self._engine(0.0))
-        self.sim.after(60.0, lambda: self._state(0x00))
+        self._later(0.2, lambda: self._state(0x04))
+        self._later(0.8, lambda: self._engine(40.0))
+        self._later(2.3, lambda: self._engine(0.0))
+        self._later(60.0, lambda: self._state(0x00))
 
     def dropout(self):
         """Scheiber-side shutdown seen 2026-09-02: 45 Hz, state 00, 0 Hz."""
         self.sim.note("generator DROPOUT")
+        self.epoch += 1
+        self.running = False
         self._engine(45.0)
-        self.sim.after(7.0, lambda: self._state(0x00))
-        self.sim.after(8.0, lambda: self._engine(0.0))
+        self._later(7.0, lambda: self._state(0x00))
+        self._later(8.0, lambda: self._engine(0.0))
 
 
 class ForeignNode(Node):
@@ -422,57 +464,181 @@ class ForeignNode(Node):
 
 
 # ----------------------------------------------------------------------
+# Victron side: generator manager (dbus-generator startstop1), optional
+# ----------------------------------------------------------------------
+
+MANAGER_NAME = "com.victronenergy.generator.startstop1"
+
+
+class VictronGeneratorManager:
+    """Small model of dbus-generator's startstop1 driving the genset /Start.
+
+    It wants the generator running while ManualStart=1 or an automatic
+    condition is true, and writes /Start write_delay seconds after it
+    re-evaluates.  Like vedbus, writing an unchanged value is a no-op that
+    never reaches the bridge's callback.  A replacement manager starts with
+    ManualStart=0 and writes /Start=0 shortly after it appears.
+    """
+
+    def __init__(self, sim, write_delay=1.0):
+        self.sim = sim
+        self.alive = False
+        self.manual = 0
+        self.timer = 0
+        self.code = 0  # RunningByConditionCode: 0 none, 1 manual, 2+ automatic
+        self.auto = False
+        self.write_delay = write_delay
+
+    def want(self):
+        return 1 if (self.manual or self.auto) else 0
+
+    def evaluate(self):
+        if not self.alive:
+            return
+        wanted = self.want()
+        self.code = 1 if self.manual else (2 if self.auto else 0)
+        self.sim.after(self.write_delay, lambda: self.write_start(wanted))
+
+    def write_start(self, value):
+        if not self.alive:
+            return
+        bridge = self.sim.bridge
+        if bridge.service["/Start"] == value:
+            return
+        if bridge.on_start_write("/Start", value):
+            bridge.service["/Start"] = value
+
+    def appear(self):
+        """dbus-generator (re)starts: fresh state, initial /Start=0."""
+        self.alive = True
+        self.manual = self.timer = self.code = 0
+        self.sim.note("Victron generator manager appears")
+        self.sim.after(0.2, lambda: self.write_start(0))
+        self.sim.bridge.on_name_owner_changed(MANAGER_NAME, "", ":1.99")
+
+    def disappear(self):
+        self.alive = False
+        self.sim.note("Victron generator manager disappears")
+        self.sim.bridge.on_name_owner_changed(MANAGER_NAME, ":1.98", "")
+
+    def get(self, path):
+        if not self.alive:
+            raise Exception("org.freedesktop.DBus.Error.ServiceUnknown")
+        return {
+            "/ManualStart": self.manual,
+            "/ManualStartTimer": self.timer,
+            "/RunningByConditionCode": self.code,
+            "/RunningByCondition": "manual" if self.manual else ("soc" if self.auto else ""),
+            "/State": self.want(),
+            "/GensetService": B.SERVICE_NAME,
+        }[path]
+
+    def set(self, path, value):
+        if not self.alive:
+            raise Exception("org.freedesktop.DBus.Error.ServiceUnknown")
+        if path == "/ManualStart":
+            self.manual = int(value)
+            self.sim.note("bridge sets Victron ManualStart={}".format(int(value)))
+            self.evaluate()
+        elif path == "/ManualStartTimer":
+            self.timer = int(value)
+        return True
+
+    def gui_manual(self, value):
+        """User presses manual start/stop in the Victron GUI."""
+        self.sim.note("Victron GUI manual {}".format("START" if value else "STOP"))
+        self.manual = int(value)
+        self.evaluate()
+
+    def set_auto(self, value):
+        """An automatic condition (e.g. SoC) becomes true/false."""
+        self.sim.note("Victron automatic condition {}".format("TRUE" if value else "FALSE"))
+        self.auto = bool(value)
+        self.evaluate()
+
+
+# ----------------------------------------------------------------------
 # Victron side: Node-RED house-charger function (optional, needs node)
 # ----------------------------------------------------------------------
 
-_CHARGER_RUNNER_JS = r"""
-const fs = require("fs");
-const readline = require("readline");
-const flow = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
-const fnNode = flow.find(n => n.id === "95e4c21e3bf0f8a4");
-const store = {};
-const global = { get: k => store[k], set: (k, v) => { store[k] = v; } };
-let status = "";
-const node = { status: s => { status = s.text || ""; } };
-new Function("global", fnNode.initialize)(global);
-const fn = new Function("msg", "global", "node", fnNode.func);
-const rl = readline.createInterface({ input: process.stdin });
-rl.on("line", line => {
-  const out = fn(JSON.parse(line), global, node);
-  process.stdout.write(JSON.stringify({ out: out === null ? null : out.payload, status }) + "\n");
-});
-"""
+FLOW_RUNNER_PATH = REPO / "scripts" / "nodered_flow_runner.js"
+CHARGER_INPUTS = {
+    "soc": ("com.victronenergy.battery/277", "/Soc"),
+    "override": ("com.victronenergy.system/0", "/Relay/0/State"),
+    "source": ("com.victronenergy.system/0", "/Ac/ActiveIn/Source"),
+    "relay2": ("com.victronenergy.system/0", "/Relay/1/State"),
+}
+CHARGER_OUTPUT_ID = "9a7a7c1afa8c3653"   # victron-output-relay, GX Relay 2
+CHARGER_TICK_ID = "e3f70b6c2d9a4158"
 
 
 class ChargerFlow:
-    """Runs the real Node-RED house-charger function and tracks GX Relay 2.
+    """Runs the whole real house-charger Node-RED flow and models GX Relay 2.
 
-    Messages are fed like the flow's three input nodes: SoC, Relay 1
-    (manual override) and /Ac/ActiveIn/Source.  The victron input nodes' 2 s
-    debounce is not modelled: every Source change is delivered at once.
+    Victron input nodes are fed like D-Bus PropertiesChanged: SoC, Relay 1
+    (manual override), /Ac/ActiveIn/Source and Relay 2's own state, which
+    echoes every write and every manual flick back into the flow.  The 5 s
+    re-check inject node is driven by the simulation.  The victron input
+    nodes' 2 s debounce is not modelled: every Source change arrives at once.
     """
 
-    def __init__(self, soc=70.0):
+    def __init__(self, clock, relay2=0, inputs=None):
         node = shutil.which("node")
         if node is None:
             raise RuntimeError("node not installed")
+        self.clock = clock
         self.proc = subprocess.Popen(
-            [node, "-e", _CHARGER_RUNNER_JS, str(CHARGER_FLOW_PATH)],
+            [node, str(FLOW_RUNNER_PATH), str(CHARGER_FLOW_PATH)],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             text=True,
         )
-        self.relay2 = 0
-        self.status = ""
-        self.send({"soc": soc})
+        self.relay2 = relay2
+        self.values = {}
+        self.writes = []  # (time, value) written by the flow to Relay 2
+        self.drop_writes = 0  # this many next writes are lost (D-Bus error)
+        flow_ids = {n["id"] for n in json.loads(CHARGER_FLOW_PATH.read_text(encoding="utf-8"))}
+        self.has_tick = CHARGER_TICK_ID in flow_ids
+        for name, value in (inputs or []):
+            self.set(name, value)
 
-    def send(self, msg):
-        self.proc.stdin.write(json.dumps(msg) + "\n")
+    def _event(self, event):
+        event["t"] = self.clock()
+        self.proc.stdin.write(json.dumps(event) + "\n")
         self.proc.stdin.flush()
-        reply = json.loads(self.proc.stdout.readline())
-        if reply["out"] is not None:
-            self.relay2 = int(reply["out"])
-        self.status = reply["status"]
+        out = []
+        while True:
+            line = json.loads(self.proc.stdout.readline())
+            if line.get("done"):
+                break
+            out.append(line)
+        for item in out:
+            if item["node"] == CHARGER_OUTPUT_ID:
+                value = 1 if int(item["msg"]["payload"]) == 1 else 0
+                self.writes.append((self.clock(), value))
+                if self.drop_writes > 0:
+                    self.drop_writes -= 1
+                    continue
+                self._relay(value)
+
+    def _relay(self, value):
+        if value != self.relay2:
+            self.relay2 = value
+            self.set("relay2", value)  # D-Bus reports the change back
+
+    def set(self, name, value):
+        """A Victron input node reports a (changed) value."""
+        self.values[name] = value
+        service, path = CHARGER_INPUTS[name]
+        self._event({"service": service, "path": path, "value": value})
+
+    def user_relay2(self, value):
+        """Someone switches GX Relay 2 by hand."""
+        self._relay(1 if value else 0)
+
+    def tick(self):
+        if self.has_tick:
+            self._event({"inject": CHARGER_TICK_ID})
 
     def close(self):
         if self.proc.poll() is None:
@@ -486,7 +652,8 @@ class ChargerFlow:
 
 class Simulation:
     def __init__(self, charger=True, soc=70.0, house="OFF", ac="OFF",
-                 house_answers_rtr=True, with_panels=True, with_generator=True):
+                 house_answers_rtr=True, with_panels=True, with_generator=True,
+                 with_manager=False):
         self.clock = B.time
         self.clock.now = self.clock.start
         self.events = []  # (time, seq, fn)
@@ -508,13 +675,18 @@ class Simulation:
             self.generator = Generator(self)
             self.bus.nodes.append(self.generator)
         self.foreign = ForeignNode(self)
+        self.manager = VictronGeneratorManager(self) if with_manager else None
 
         self.charger = None
         if charger:
             try:
-                self.charger = ChargerFlow(soc=soc)
+                self.charger = ChargerFlow(
+                    lambda: self.t, inputs=[("soc", soc), ("override", 0), ("relay2", 0)]
+                )
             except RuntimeError:
                 self.charger = None
+            else:
+                self.every(5.0, lambda: self.charger.tick(), start=1.0)
         self._last_source_sent = None
 
         self.bridge = None
@@ -578,8 +750,46 @@ class Simulation:
 
         self.note("bridge start")
         self.bridge = SimBridge()
+        if self.manager is not None:
+            self._attach_manager(self.bridge)
         self._record()
         return self.bridge
+
+    def _attach_manager(self, bridge):
+        mgr = self.manager
+        bridge.dbus_get = lambda name, path: mgr.get(path)
+        bridge.dbus_set = lambda name, path, value: mgr.set(path, value)
+        bridge.bus.list_names = lambda: [MANAGER_NAME] if mgr.alive else []
+        bridge.refresh_manager_cache = types.MethodType(B.Bridge.refresh_manager_cache, bridge)
+
+        def schedule(self_, immediate=False):
+            if self_.manager_service is not None or self_.manager_discovery_id is not None:
+                return
+            self_.manager_discovery_id = "sim"
+            self.after(0.1 if immediate else 1.0, self_.discover_manager)
+
+        bridge.schedule_manager_discovery = types.MethodType(schedule, bridge)
+        if mgr.alive:
+            bridge.schedule_manager_discovery(immediate=True)
+
+    def can_down(self):
+        """The bridge's CAN interface fails (socket error)."""
+        self.note("CAN interface down")
+        self.bus.socket.rx.clear()
+        self.bridge.disconnect_can("simulated CAN failure")
+
+    def can_up(self):
+        self.note("CAN interface back")
+        self.bridge.connect_can()
+
+    def generator_commands(self):
+        """(time, 'START'/'STOP') frames the bridge sent to the generator."""
+        names = {B.GEN_START: "START", B.GEN_STOP: "STOP"}
+        return [
+            (t, names.get(data[:1], data.hex()))
+            for t, can_id, rtr, data in self.bus.tx_log
+            if can_id == B.GEN_CONTROL_ID and not rtr
+        ]
 
     def restart_bridge(self):
         self.bus.socket.rx.clear()
@@ -593,7 +803,7 @@ class Simulation:
                 _t, _s, fn = self.events.pop(0)
                 fn()
             if self.bridge is not None:
-                if self.bus.socket.rx:
+                if self.bus.socket.rx and self.bridge.can is not None:
                     self.bridge.on_can_event(None, B.GLib.IO_IN)
                 self.bridge.timer_tick()
                 self._record()
@@ -613,6 +823,7 @@ class Simulation:
             "house_selector": {v: k for k, v in SOURCE.items()}.get(b.house_panel_applied_source),
             "generator": b.actual_state,
             "shore_connected": b.shore_service["/Connected"],
+            "victron_start": b.service["/Start"],
         }
         if self.charger is not None:
             v["charger_relay2"] = self.charger.relay2
@@ -622,7 +833,7 @@ class Simulation:
         v = self.view()
         if self.charger is not None and v["source"] != self._last_source_sent:
             self._last_source_sent = v["source"]
-            self.charger.send({"genSource": v["source"]})
+            self.charger.set("source", v["source"])
             v["charger_relay2"] = self.charger.relay2
         key = tuple(sorted(v.items()))
         if not self.timeline or self._last_view != key:
@@ -635,17 +846,31 @@ class Simulation:
         """GX Relay 1 (charging override)."""
         self.note("Relay 1 override {}".format("ON" if on else "OFF"))
         if self.charger is not None:
-            self.charger.send({"manualOverride": 1 if on else 0})
+            self.charger.set("override", 1 if on else 0)
 
     def flick_relay2(self, on):
         """User toggles GX Relay 2 by hand."""
         self.note("Relay 2 switched {} by hand".format("ON" if on else "OFF"))
         if self.charger is not None:
-            self.charger.relay2 = 1 if on else 0
+            self.charger.user_relay2(on)
 
     def poll_soc(self, soc):
         if self.charger is not None:
-            self.charger.send({"soc": soc})
+            self.charger.set("soc", soc)
+
+    def restart_node_red(self, order=("soc", "override", "source", "relay2")):
+        """Node-RED restarts: flow state is lost, Relay 2 keeps its physical state.
+
+        The input nodes then report their current values in `order`.
+        """
+        self.note("Node-RED restart (inputs arrive: {})".format(", ".join(order)))
+        old = self.charger
+        old.close()
+        values = dict(old.values, relay2=old.relay2, source=self.view()["source"])
+        self.charger = ChargerFlow(lambda: self.t, relay2=old.relay2)
+        for name in order:
+            self.charger.set(name, values[name])
+        self._last_source_sent = values["source"]
 
     # -- checks ----------------------------------------------------------
 
@@ -899,6 +1124,168 @@ def charger_auto_on_generator(sim):
     sim.expect("Dropout: auto charging stops", source=240, charger_relay2=0)
 
 
+def _no_charger(sim):
+    if sim.charger is None:
+        sim.check("node not installed: charger scenario skipped", True)
+        return True
+    return False
+
+
+def _auto_cycle_running(sim, soc=70.0):
+    """Generator running on the House bus, automatic charger cycle ON."""
+    sim.house.select("GENERATOR")
+    sim.start_bridge()
+    sim.generator.report_off()
+    sim.run(35.0)
+    sim.poll_soc(soc)
+    sim.generator.start()
+    sim.run(40.0)
+    sim.expect("Automatic cycle running", source=2, charger_relay2=1)
+
+
+@scenario
+def charger_node_red_restart_keeps_manual_charging(sim):
+    """Node-RED restarts while charging by hand on Shore: Relay 2 is not switched off."""
+    if _no_charger(sim):
+        return
+    sim.house.select("SHORE")
+    sim.start_bridge()
+    sim.run(2.0)
+    sim.set_override(True)
+    sim.flick_relay2(True)
+    sim.run(10.0)
+    for order in (("soc", "source", "override", "relay2"), ("relay2", "soc", "source", "override")):
+        writes = len(sim.charger.writes)
+        sim.restart_node_red(order)
+        sim.run(20.0)
+        sim.check("Restart ({}) wrote nothing to Relay 2".format(order[-1] + " last"),
+                  len(sim.charger.writes) == writes == 0, str(sim.charger.writes))
+        sim.expect("Still charging", source=3, charger_relay2=1)
+
+
+@scenario
+def charger_node_red_restart_during_auto_cycle(sim):
+    """Node-RED restarts mid automatic cycle (SoC 85%): the cycle continues to 92%."""
+    if _no_charger(sim):
+        return
+    _auto_cycle_running(sim)
+    sim.poll_soc(85.0)
+    sim.restart_node_red(("soc", "source", "override", "relay2"))
+    sim.run(20.0)
+    sim.expect("Cycle continues after the restart", source=2, charger_relay2=1)
+    sim.poll_soc(92.5)
+    sim.expect("Cycle ends at 92%", charger_relay2=0)
+
+
+@scenario
+def charger_node_red_restart_without_generator(sim):
+    """Node-RED restarts with Relay 2 ON, override OFF and no generator: switched off."""
+    if _no_charger(sim):
+        return
+    sim.house.select("SHORE")
+    sim.start_bridge()
+    sim.run(2.0)
+    sim.set_override(True)
+    sim.flick_relay2(True)
+    sim.run(5.0)
+    sim.set_override(False)
+    sim.run(1.0)
+    sim.flick_relay2(True)  # someone forces it on with the override OFF
+    sim.restart_node_red(("relay2", "override", "soc", "source"))
+    sim.run(5.0)
+    sim.expect("Automatic state applied once inputs are known", source=3, charger_relay2=0)
+
+
+@scenario
+def charger_override_during_auto_cycle_generator_stops(sim):
+    """Override switched ON mid automatic cycle; the generator then stops: charger off."""
+    if _no_charger(sim):
+        return
+    _auto_cycle_running(sim)
+    sim.set_override(True)
+    sim.run(10.0)
+    sim.expect("Override ON: cycle keeps running", charger_relay2=1)
+    sim.generator.dropout()
+    sim.run(9.0)
+    sim.expect("Generator gone, still within the 10 s hold", source=240, charger_relay2=1)
+    sim.run(15.0)  # 10 s hold, checked on the 5 s tick
+    sim.expect("Charger not left running from the inverter", source=240, charger_relay2=0)
+
+
+@scenario
+def charger_override_during_auto_cycle_then_shore(sim):
+    """Override ON mid automatic cycle, House moved to Shore: charging continues for the user."""
+    if _no_charger(sim):
+        return
+    _auto_cycle_running(sim)
+    sim.set_override(True)
+    sim.run(5.0)
+    sim.house.select("SHORE")  # passes through OFF for 0.6 s
+    sim.run(60.0)
+    sim.expect("On Shore: Relay 2 handed to the user, still ON", source=3, charger_relay2=1)
+    sim.house.select("OFF")
+    sim.run(60.0)
+    sim.expect("User owns it now: flow leaves it alone", charger_relay2=1)
+
+
+@scenario
+def charger_override_user_takes_over(sim):
+    """Override ON mid cycle; user flicks Relay 2 off and on: generator stop leaves it on."""
+    if _no_charger(sim):
+        return
+    _auto_cycle_running(sim)
+    sim.set_override(True)
+    sim.flick_relay2(False)
+    sim.flick_relay2(True)
+    sim.generator.dropout()
+    sim.run(60.0)
+    sim.expect("User-owned relay stays on", source=240, charger_relay2=1)
+
+
+@scenario
+def charger_lost_off_write_is_retried(sim):
+    """Override ON mid cycle, generator stops, the first Relay 2 OFF write is lost."""
+    if _no_charger(sim):
+        return
+    _auto_cycle_running(sim)
+    sim.set_override(True)
+    sim.run(5.0)
+    sim.charger.drop_writes = 1
+    sim.generator.dropout()
+    sim.run(20.0)
+    sim.check("First OFF write lost: Relay 2 still ON", sim.charger.relay2 == 1, str(sim.charger.writes))
+    sim.run(15.0)
+    sim.expect("OFF repeated until Relay 2 reports it", source=240, charger_relay2=0)
+    writes = len(sim.charger.writes)
+    sim.flick_relay2(True)
+    sim.run(60.0)
+    sim.check("Then the relay is the user's: no further writes",
+              len(sim.charger.writes) == writes and sim.charger.relay2 == 1, str(sim.charger.writes))
+
+
+@scenario
+def charger_invalid_inputs_are_not_zero(sim):
+    """Charging by hand on Shore; Relay 1, SoC and source briefly read empty (systemcalc restart)."""
+    if _no_charger(sim):
+        return
+    sim.house.select("SHORE")
+    sim.start_bridge()
+    sim.run(2.0)
+    sim.set_override(True)
+    sim.flick_relay2(True)
+    sim.run(10.0)
+    writes = len(sim.charger.writes)
+    for name in ("override", "soc", "source", "relay2"):
+        value = sim.charger.values.get(name)
+        sim.charger.set(name, None)
+        sim.run(5.0)
+        sim.charger.set(name, value if name != "relay2" else 1)
+        sim.run(5.0)
+    sim.check("Empty values wrote nothing to Relay 2",
+              len(sim.charger.writes) == writes, str(sim.charger.writes))
+    sim.expect("Still charging", source=3, charger_relay2=1)
+
+
 @scenario
 def failed_start(sim):
     """Selector on Generator; the generator cranks but never runs."""
@@ -991,11 +1378,465 @@ def capture_replay(sim):
 
 
 # ----------------------------------------------------------------------
+# Generator control through the Victron generator manager
+# ----------------------------------------------------------------------
+
+def _running_with_manager(sim, how="manual"):
+    """House on Generator, manager present, generator started via Victron."""
+    sim.house.select("GENERATOR")
+    sim.manager.alive = True
+    sim.start_bridge()
+    sim.generator.report_off()
+    sim.run(35.0)
+    if how == "manual":
+        sim.manager.gui_manual(1)
+    else:
+        sim.manager.set_auto(True)
+    sim.run(45.0)
+
+
+@scenario
+def manager_slow_restart_keeps_manual_run(sim):
+    """Manual run; dbus-generator is gone 35 s (longer than the 30 s guard)."""
+    _running_with_manager(sim, "manual")
+    sim.expect("Running, manual", generator="RUNNING_SETTLED", victron_start=1)
+    sim.manager.disappear()
+    sim.run(35.0)
+    sim.manager.appear()
+    sim.run(40.0)
+    sim.check("No STOP sent", sim.generator_commands() == [(36.0, "START")],
+              str(sim.generator_commands()))
+    sim.check("Manual ownership restored", sim.manager.manual == 1)
+    sim.expect("Still running", generator="RUNNING_SETTLED", victron_start=1)
+
+
+@scenario
+def gui_stop_clears_adopted_manual_run(sim):
+    """Panel START, Victron GUI stop, later an automatic run survives a manager restart."""
+    sim.house.select("GENERATOR")
+    sim.manager.alive = True
+    sim.start_bridge()
+    sim.generator.report_off()
+    sim.run(35.0)
+    sim.put(B.GEN_CONTROL_ID, B.GEN_START)  # START pressed on the Scheiber panel
+    sim.generator.start()
+    sim.run(40.0)
+    sim.check("Panel START adopted as Victron manual run", sim.manager.manual == 1)
+    sim.manager.gui_manual(0)
+    sim.run(70.0)
+    sim.expect("Stopped from the GUI", generator="OFF_IDLE")
+    sim.manager.set_auto(True)
+    sim.run(45.0)
+    sim.manager.disappear()
+    sim.run(3.0)
+    sim.manager.appear()
+    sim.manager.auto = True
+    sim.manager.evaluate()
+    sim.run(10.0)
+    sim.check("Automatic run not turned into a manual one", sim.manager.manual == 0)
+    sim.manager.set_auto(False)
+    sim.run(10.0)
+    sim.expect("Condition over: generator stopped", generator="STOPPED", victron_start=0)
+
+
+@scenario
+def panel_stop_during_manager_restart(sim):
+    """Panel STOP while dbus-generator restarts: nothing restarts the generator."""
+    _running_with_manager(sim, "manual")
+    sim.manager.write_delay = 12.0  # slow replacement manager
+    sim.manager.disappear()
+    sim.run(2.0)
+    sim.put(B.GEN_CONTROL_ID, B.GEN_STOP)  # STOP pressed on the Scheiber panel
+    sim.generator.stop()
+    sim.run(6.0)
+    sim.manager.appear()
+    sim.run(70.0)
+    sim.check("No START sent after the panel STOP",
+              [c for t, c in sim.generator_commands() if t > 80.0] == [],
+              str(sim.generator_commands()))
+    sim.check("Manual run not restored", sim.manager.manual == 0)
+    sim.expect("Generator off", generator="OFF_IDLE", victron_start=0)
+
+
+@scenario
+def auto_run_ends_during_manager_restart(sim):
+    """Automatic run; its condition ends while dbus-generator restarts.
+
+    The replacement manager's /Start=0 cannot be told apart from its
+    initialisation value, so no STOP is invented: the unclaimed run is
+    adopted as a manual run that the GUI can stop.
+    """
+    _running_with_manager(sim, "auto")
+    sim.manager.disappear()
+    sim.run(3.0)
+    sim.manager.auto = False
+    sim.manager.appear()
+    sim.run(1.0)
+    sim.manager.evaluate()
+    sim.run(5.0)
+    sim.expect("Init /Start=0 suppressed: still running", generator="RUNNING_SETTLED")
+    sim.run(32.0)
+    sim.check("No STOP invented", [c for t, c in sim.generator_commands()] == ["START"],
+              str(sim.generator_commands()))
+    sim.check("Unclaimed run adopted as manual", sim.manager.manual == 1)
+    sim.expect("Running, /Start=1", generator="RUNNING_SETTLED", victron_start=1)
+    sim.manager.gui_manual(0)
+    sim.run(5.0)
+    sim.expect("One GUI tap stops it", generator="STOPPED", victron_start=0)
+
+
+@scenario
+def slow_auto_reclaim_after_manager_restart(sim):
+    """Replacement manager re-claims an automatic run only after 40 s: no STOP/START cycle."""
+    _running_with_manager(sim, "auto")
+    sim.manager.disappear()
+    sim.run(3.0)
+    sim.manager.appear()
+    sim.run(1.0)
+    sim.manager.write_delay = 40.0
+    sim.manager.evaluate()
+    sim.run(60.0)
+    sim.check("Only the original START was sent", [c for t, c in sim.generator_commands()] == ["START"],
+              str(sim.generator_commands()))
+    sim.expect("Still running, /Start=1", generator="RUNNING_SETTLED", victron_start=1)
+
+
+@scenario
+def manager_flaps_during_startup_guard(sim):
+    """Cerbo reboot mid-run; the manager appears, vanishes 2 s, returns: run still adopted."""
+    sim.house.select("GENERATOR")
+    sim.generator.engine_hz = 50.0
+    sim.generator.running = True
+    sim.start_bridge()
+    sim.generator.sent_hz = None
+    sim.generator._send_freq()
+    sim.run(10.0)
+    sim.manager.appear()
+    sim.run(5.0)
+    sim.manager.disappear()
+    sim.run(2.0)
+    sim.manager.appear()
+    sim.run(40.0)
+    sim.check("Adopted as a Victron manual run", sim.manager.manual == 1)
+    sim.expect("Running, /Start=1", generator="RUNNING", victron_start=1)
+    sim.check("No CAN command sent", sim.generator_commands() == [], str(sim.generator_commands()))
+
+
+@scenario
+def reboot_during_automatic_run(sim):
+    """Cerbo reboot during an automatic run: the bridge resyncs before the manager exists."""
+    sim.house.select("GENERATOR")
+    sim.generator.engine_hz = 50.0
+    sim.generator.running = True
+    sim.start_bridge()
+    sim.generator.sent_hz = None
+    sim.generator._send_freq()
+    sim.run(10.0)
+    sim.manager.auto = True
+    sim.manager.appear()
+    sim.manager.evaluate()
+    sim.run(40.0)
+    sim.check("Run left to the automatic condition", sim.manager.manual == 0 and sim.manager.code == 2)
+    sim.manager.set_auto(False)
+    sim.run(10.0)
+    sim.expect("Condition over: generator stopped", generator="STOPPED", victron_start=0)
+
+
+@scenario
+def reboot_with_unclaimed_run_adopts_manual(sim):
+    """Cerbo reboot while a panel-started run continues: adopted as manual after the guard."""
+    sim.house.select("GENERATOR")
+    sim.generator.engine_hz = 50.0
+    sim.generator.running = True
+    sim.start_bridge()
+    sim.generator.sent_hz = None
+    sim.generator._send_freq()
+    sim.run(10.0)
+    sim.manager.appear()
+    sim.run(10.0)
+    sim.expect("Init /Start=0 suppressed", generator="RUNNING")
+    sim.run(30.0)
+    sim.check("Adopted as a Victron manual run", sim.manager.manual == 1)
+    sim.expect("Still running, /Start=1", generator="RUNNING", victron_start=1)
+    sim.check("No CAN command sent", sim.generator_commands() == [], str(sim.generator_commands()))
+
+
+@scenario
+def reboot_on_shore_with_generator_off(sim):
+    """Cerbo restart on Shore, generator off: shore AC on the House-bus charger is not a running generator (field 2026-12-04)."""
+    sim.house.select("SHORE")
+    sim.start_bridge()
+    sim.generator.report_off()
+    sim.run(10.0)
+    sim.manager.appear()
+    sim.run(60.0)
+    sim.check("Not adopted as a Victron manual run", sim.manager.manual == 0)
+    sim.expect("Generator off, source Shore", source=3, generator="OFF_IDLE", victron_start=0)
+    sim.check("No CAN command sent", sim.generator_commands() == [], str(sim.generator_commands()))
+
+
+@scenario
+def reboot_on_shore_before_generator_state(sim):
+    """Cerbo restart on Shore; only House-bus frequency and charger AC arrive before any generator state frame."""
+    sim.house.select("SHORE")
+    sim.start_bridge()
+    sim.generator.sent_hz = None
+    sim.generator._send_freq()
+    sim.run(10.0)
+    sim.manager.appear()
+    sim.run(60.0)
+    sim.check("Not adopted as a Victron manual run", sim.manager.manual == 0)
+    sim.check("Generator not RUNNING", sim.view()["generator"] not in ("RUNNING", "RUNNING_SETTLED"),
+              sim.view()["generator"])
+    sim.expect("Source Shore, /Start=0", source=3, victron_start=0)
+    sim.check("No CAN command sent", sim.generator_commands() == [], str(sim.generator_commands()))
+
+
+@scenario
+def shore_selected_with_generator_off(sim):
+    """House OFF -> SHORE with the generator off: 50 Hz shore frequency does not confirm a generator run."""
+    sim.house.select("OFF")
+    sim.start_bridge()
+    sim.generator.report_off()
+    sim.run(40.0)
+    sim.house.select("SHORE")
+    sim.run(30.0)
+    sim.expect("Generator stays off on Shore", source=3, generator="OFF_IDLE", victron_start=0)
+    sim.house.select("OFF")
+    sim.run(5.0)
+    sim.house.select("SHORE")
+    sim.run(30.0)
+    sim.expect("Still off after a second SHORE selection", generator="OFF_IDLE", victron_start=0)
+    sim.check("No CAN command sent", sim.generator_commands() == [], str(sim.generator_commands()))
+
+
+@scenario
+def victron_start_with_house_on_shore(sim):
+    """GUI start while the House is on Shore: confirmed from state 01, not from the shore 50 Hz."""
+    sim.house.select("SHORE")
+    sim.manager.alive = True
+    sim.start_bridge()
+    sim.generator.report_off()
+    sim.run(35.0)
+    sim.manager.gui_manual(1)
+    sim.run(12.0)
+    sim.expect("Starting (no frequency evidence on Shore)", generator="STARTING", victron_start=1, source=3)
+    sim.run(30.0)
+    sim.expect("Settled running from state 01", generator="RUNNING_SETTLED", victron_start=1, source=3)
+    sim.house.select("GENERATOR")
+    sim.run(10.0)
+    sim.expect("House moved to Generator", generator="RUNNING_SETTLED", source=2)
+    sim.manager.gui_manual(0)
+    sim.run(70.0)
+    sim.expect("Stopped from the GUI", generator="OFF_IDLE", victron_start=0)
+    sim.check("One START and one STOP sent",
+              [c for t, c in sim.generator_commands()] == ["START", "STOP"],
+              str(sim.generator_commands()))
+
+
+@scenario
+def panel_start_with_house_on_shore(sim):
+    """Panel START with the House on Shore (run feeds only the A/C panel): adopted from the state frames."""
+    sim.house.select("SHORE")
+    sim.manager.alive = True
+    sim.start_bridge()
+    sim.generator.report_off()
+    sim.run(35.0)
+    sim.put(B.GEN_CONTROL_ID, B.GEN_START)  # START pressed on the Scheiber panel
+    sim.generator.start()
+    sim.run(40.0)
+    sim.check("Panel START adopted as Victron manual run", sim.manager.manual == 1)
+    sim.expect("Settled running, source still Shore", generator="RUNNING_SETTLED", victron_start=1, source=3)
+    sim.check("No CAN command sent", sim.generator_commands() == [], str(sim.generator_commands()))
+
+
+def _bridge_restart_with_manager_wanting_run(sim, house, running, auto=False, state_frame=True):
+    """Bridge-only restart (deploy, crash): dbus-generator keeps running and
+    still wants a run, so it writes /Start=1 to the new bridge ~1 s later."""
+    sim.house.select(house)
+    sim.manager.alive = True
+    if auto:
+        sim.manager.auto = True
+    else:
+        sim.manager.manual = 1
+    sim.manager.code = 2 if auto else 1
+    if running:
+        sim.generator.engine_hz = 50.0
+        sim.generator.running = True
+    sim.start_bridge()
+    if running:
+        sim.generator.sent_hz = None
+        sim.generator._send_freq()
+    elif state_frame:
+        sim.generator.report_off()
+    sim.manager.evaluate()
+
+
+@scenario
+def bridge_restart_running_on_generator_sends_nothing(sim):
+    """Bridge restart, manual run continues, House on Generator: recognised from the charger AC, no START."""
+    _bridge_restart_with_manager_wanting_run(sim, "GENERATOR", running=True)
+    sim.run(60.0)
+    sim.expect("Running, /Start=1", generator="RUNNING", victron_start=1, source=2)
+    sim.check("Manual run kept", sim.manager.manual == 1)
+    sim.check("No CAN command sent", sim.generator_commands() == [], str(sim.generator_commands()))
+
+
+@scenario
+def bridge_restart_stale_manual_run_is_cleared(sim):
+    """Bridge restart with a stale manual run (generator off, state 00 seen): no START, ManualStart cleared."""
+    _bridge_restart_with_manager_wanting_run(sim, "SHORE", running=False)
+    sim.run(60.0)
+    sim.check("Stale manual run cleared", sim.manager.manual == 0)
+    sim.expect("Generator off, /Start=0", generator="OFF_IDLE", victron_start=0, source=3)
+    sim.check("No CAN command sent", sim.generator_commands() == [], str(sim.generator_commands()))
+    sim.check("Generator still off", not sim.generator.running)
+
+
+@scenario
+def bridge_restart_stale_manual_run_without_state_frame(sim):
+    """As above but nothing at all arrives from the generator (state frames are change-only)."""
+    _bridge_restart_with_manager_wanting_run(sim, "SHORE", running=False, state_frame=False)
+    sim.run(20.0)
+    sim.check("START held during the resync window", sim.generator_commands() == [], str(sim.generator_commands()))
+    sim.run(40.0)
+    sim.check("Stale manual run cleared after the window", sim.manager.manual == 0)
+    sim.expect("/Start=0", victron_start=0)
+    sim.check("No CAN command sent", sim.generator_commands() == [], str(sim.generator_commands()))
+    sim.check("Generator still off", not sim.generator.running)
+
+
+@scenario
+def bridge_restart_running_on_shore_is_left_alone(sim):
+    """Bridge restart during a real run with the House on Shore: invisible, so no START and no STOP."""
+    _bridge_restart_with_manager_wanting_run(sim, "SHORE", running=True)
+    sim.run(60.0)
+    sim.check("No CAN command sent", sim.generator_commands() == [], str(sim.generator_commands()))
+    sim.check("Generator keeps running", sim.generator.running)
+    sim.check("Victron manual run cleared (run not visible)", sim.manager.manual == 0)
+
+
+@scenario
+def bridge_restart_automatic_condition_starts_after_hold(sim):
+    """Bridge restart while an automatic condition wants a run and the generator is off: START once the state is known."""
+    _bridge_restart_with_manager_wanting_run(sim, "GENERATOR", running=False, auto=True)
+    sim.run(60.0)
+    sim.check("One START sent", [c for t, c in sim.generator_commands()] == ["START"], str(sim.generator_commands()))
+    sim.expect("Running for the condition", generator="RUNNING_SETTLED", victron_start=1)
+
+
+@scenario
+def bridge_restart_stale_manual_plus_automatic_condition(sim):
+    """Stale manual run and a live automatic condition, generator off: manual cleared, condition started; its STOP later still goes out."""
+    _bridge_restart_with_manager_wanting_run(sim, "GENERATOR", running=False, state_frame=False)
+    sim.manager.auto = True
+    sim.run(32.0)
+    sim.check("Manual run cleared, no START yet", sim.manager.manual == 0 and sim.generator_commands() == [],
+              str(sim.generator_commands()))
+    sim.run(40.0)
+    sim.check("Condition served: one START", [c for t, c in sim.generator_commands()] == ["START"],
+              str(sim.generator_commands()))
+    sim.manager.set_auto(False)
+    sim.run(10.0)
+    sim.check("Condition over: STOP sent", [c for t, c in sim.generator_commands()] == ["START", "STOP"],
+              str(sim.generator_commands()))
+
+
+@scenario
+def bridge_restart_user_stop_then_start_in_hold(sim):
+    """Stale manual run held; the user presses Stop, then Start, within 30 s: the new Start is sent at once."""
+    _bridge_restart_with_manager_wanting_run(sim, "GENERATOR", running=False, state_frame=False)
+    sim.run(5.0)
+    sim.manager.gui_manual(0)
+    sim.run(5.0)
+    sim.check("Withdrawn hold sends nothing", sim.generator_commands() == [], str(sim.generator_commands()))
+    sim.manager.gui_manual(1)
+    sim.run(2.0)
+    sim.check("Fresh START sent at once", [c for t, c in sim.generator_commands()] == ["START"],
+              str(sim.generator_commands()))
+    sim.run(40.0)
+    sim.expect("Running", generator="RUNNING_SETTLED", victron_start=1)
+    sim.check("Manual run kept", sim.manager.manual == 1)
+
+
+@scenario
+def user_start_shortly_after_bridge_restart(sim):
+    """GUI start 5 s after a bridge restart (no run wanted before): sent at once, not held."""
+    sim.house.select("GENERATOR")
+    sim.manager.alive = True
+    sim.start_bridge()
+    sim.run(5.0)
+    sim.manager.gui_manual(1)
+    sim.run(2.0)
+    sim.check("START sent at once", [c for t, c in sim.generator_commands()] == ["START"], str(sim.generator_commands()))
+    sim.run(40.0)
+    sim.expect("Running", generator="RUNNING_SETTLED", victron_start=1)
+
+
+@scenario
+def stop_while_can_down(sim):
+    """Victron STOP while the CAN interface is down is sent once CAN is back."""
+    _running_with_manager(sim, "manual")
+    sim.can_down()
+    sim.run(1.0)
+    sim.manager.gui_manual(0)
+    sim.run(5.0)
+    sim.check("STOP accepted (/Start=0) though CAN is down", sim.view()["victron_start"] == 0)
+    sim.run(20.0)
+    sim.can_up()
+    sim.run(5.0)
+    sim.check("Deferred STOP sent after reconnect",
+              [c for t, c in sim.generator_commands()] == ["START", "STOP"],
+              str(sim.generator_commands()))
+    sim.run(70.0)
+    sim.expect("Generator off", generator="OFF_IDLE", victron_start=0)
+
+
+@scenario
+def stale_deferred_stop_is_dropped(sim):
+    """STOP while CAN is down for 10 min; the run restarted at the panel is not killed."""
+    _running_with_manager(sim, "manual")
+    sim.can_down()
+    sim.run(1.0)
+    sim.manager.gui_manual(0)
+    sim.run(600.0)  # meanwhile: stopped and restarted at the Scheiber panel (unseen)
+    sim.can_up()
+    sim.run(10.0)
+    sim.check("Old STOP not sent after the long outage",
+              [c for t, c in sim.generator_commands()] == ["START"],
+              str(sim.generator_commands()))
+    sim.check("Warning logged", any("deferred Victron STOP dropped" in m for t, m in sim.bridge_log))
+
+
+# ----------------------------------------------------------------------
 # Runner / CLI
 # ----------------------------------------------------------------------
 
+_MANAGER = {"with_manager": True}
 SIM_OPTIONS = {
     "capture_replay": {"with_panels": False, "with_generator": False},
+    "manager_slow_restart_keeps_manual_run": _MANAGER,
+    "gui_stop_clears_adopted_manual_run": _MANAGER,
+    "panel_stop_during_manager_restart": _MANAGER,
+    "auto_run_ends_during_manager_restart": _MANAGER,
+    "reboot_during_automatic_run": _MANAGER,
+    "reboot_with_unclaimed_run_adopts_manual": _MANAGER,
+    "reboot_on_shore_with_generator_off": _MANAGER,
+    "reboot_on_shore_before_generator_state": _MANAGER,
+    "victron_start_with_house_on_shore": _MANAGER,
+    "panel_start_with_house_on_shore": _MANAGER,
+    "bridge_restart_running_on_generator_sends_nothing": _MANAGER,
+    "bridge_restart_stale_manual_run_is_cleared": _MANAGER,
+    "bridge_restart_stale_manual_run_without_state_frame": _MANAGER,
+    "bridge_restart_running_on_shore_is_left_alone": _MANAGER,
+    "bridge_restart_automatic_condition_starts_after_hold": _MANAGER,
+    "user_start_shortly_after_bridge_restart": _MANAGER,
+    "bridge_restart_stale_manual_plus_automatic_condition": _MANAGER,
+    "bridge_restart_user_stop_then_start_in_hold": _MANAGER,
+    "stop_while_can_down": _MANAGER,
+    "slow_auto_reclaim_after_manager_restart": _MANAGER,
+    "manager_flaps_during_startup_guard": _MANAGER,
+    "stale_deferred_stop_is_dropped": _MANAGER,
 }
 
 
@@ -1014,6 +1855,7 @@ def _format_state(v):
         "selector={}".format(v["house_selector"]),
         "gen={}".format(v["generator"]),
         "shore_meter={}".format(v["shore_connected"]),
+        "/Start={}".format(v["victron_start"]),
     ]
     if "charger_relay2" in v:
         parts.append("relay2={}".format(v["charger_relay2"]))

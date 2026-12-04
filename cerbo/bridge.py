@@ -3,7 +3,7 @@
 """
 Scheiber CAN <-> Victron connected-genset bridge
 
-Version 5.11.0
+Version 5.12.1
 
 Design rules:
   * /Start is COMMAND state owned by Victron's generator manager.
@@ -40,6 +40,15 @@ Design rules:
   * The generator frequency 0x005A1020 is measured on the House bus, so 0 Hz
     confirms STOPPED only while the House selector is on GENERATOR; otherwise
     the generator state frames decide (STOPPING, then OFF_IDLE).
+  * The same House-bus charger reports 0x00501020 AC volts.  Nominal frequency
+    and charger AC count as generator running evidence (startup resync and
+    the normal RUNNING confirmation) only while the House selector is on
+    GENERATOR: on SHORE they measure shore power (5.12.1).
+  * A /Start=1 that Victron carries over a bridge restart (a manual run that
+    existed when the bridge started, or an automatic condition) is held
+    without CAN TX for the startup resync.  Generator seen running: nothing
+    is sent.  Not seen: a stale manual run is cleared (/ManualStart=0, no
+    START, no STOP); an automatic condition gets its START then (5.12.1).
   * A House selector left on GENERATOR is published as the active Generator
     input only while the generator is confirmed RUNNING/RUNNING_SETTLED (or,
     during the startup resync window, while its state is still UNKNOWN).
@@ -52,6 +61,17 @@ Design rules:
     while the physical genset is starting/running, its replacement manager's
     initialization /Start=0 is suppressed. Manual ownership and any numeric
     ManualStartTimer are restored before normal STOP commands are accepted.
+    The 30 s guard counts from the replacement manager's appearance, however
+    long the manager was gone.  It ends early when the generator physically
+    stops.  If it expires with the generator still running and no Victron
+    manual start or condition claiming the run, the run is adopted as a
+    manual run (ManualStart=1): the bridge cannot tell a real STOP request
+    from the replacement manager's initialisation /Start=0, so it never
+    sends a STOP of its own, but leaves the run visible and stoppable.
+  * A Victron STOP that cannot be sent (CAN down, TX error) is accepted and
+    sent once CAN works again, but only within DEFERRED_STOP_MAX_AGE and
+    unless Victron asks for START in the meantime.  A START that cannot be
+    sent is rejected and never replayed.
 """
 
 import json
@@ -101,7 +121,7 @@ SERVICE_NAME = "com.victronenergy.genset.scheiber"
 DEVICE_INSTANCE = 40
 PRODUCT_ID = 0xFFFF
 PRODUCT_NAME = "Scheiber Generator"
-BRIDGE_VERSION = "5.11.0"
+BRIDGE_VERSION = "5.12.1"
 
 # Synthetic, receive-only AC-system service used to describe the vessel's
 # physical House source selector to Venus OS.  Venus otherwise sees the Shore
@@ -306,6 +326,10 @@ STARTUP_RESYNC_SECONDS = 30.0
 STARTUP_CHARGER_AC_MIN = 170.0
 STARTUP_CHARGER_AC_MAX = 300.0
 STARTUP_CHARGER_AC_CONFIRM_SAMPLES = 2
+# After clearing a stale manual run, the manager's /Start=0 is expected within
+# this time.  /Start still 1 afterwards means an automatic condition wants the
+# run too.
+STALE_MANUAL_CLEAR_SECONDS = 5.0
 
 # 50 Hz was first seen about 9.3 s after START in the controlled capture.
 # Once nominal frequency is seen, wait a little longer before declaring RUNNING.
@@ -333,6 +357,11 @@ BUSITEM_IFACE = "com.victronenergy.BusItem"
 # treating that initialization write as a genuine STOP would be unsafe.
 MANAGER_CACHE_INTERVAL = 0.5
 MANAGER_RECOVERY_SECONDS = 30.0
+
+# A Victron STOP accepted while CAN was down is sent after reconnect only if
+# it is this recent: after a longer outage the generator may have been stopped
+# and restarted at the Scheiber panel, which the bridge could not see.
+DEFERRED_STOP_MAX_AGE = 60.0
 
 # Linux SocketCAN constants
 CAN_EFF_FLAG = 0x80000000
@@ -435,6 +464,10 @@ class Bridge:
         self.manager_recovery_timer = 0
         self.manager_recovery_running_by_code = None
 
+        # Victron STOP accepted while CAN could not send it.
+        self.deferred_stop_since = None
+        self.deferred_stop_last_attempt = 0.0
+
         # When an external CAN command is adopted into /ManualStart, the
         # generator manager will write the same state to our /Start path.
         # That write is command synchronization, not a request for another
@@ -474,7 +507,16 @@ class Bridge:
         self.startup_resync_active = True
         self.startup_resync_started = time.monotonic()
         self.startup_charger_ac_samples = 0
+        # Selector value for which House-bus AC was last logged as ignored.
+        self._house_bus_ac_ignored_for = -1  # -1: nothing logged yet
         self.startup_running_adoption_pending = False
+        # Startup START hold (5.12.1): a run Victron already wanted when this
+        # bridge started is not turned into a CAN START before the physical
+        # state is known.  See hold_carried_over_start / resolve_held_start.
+        self.startup_manager_manual = None
+        self.startup_start_held_since = None
+        self.startup_start_held_reason = None
+        self.stale_manual_clear_until = None
 
         self.last_status_snapshot = time.monotonic()
 
@@ -680,6 +722,7 @@ class Bridge:
                 "timer": self.manager_recovery_timer,
                 "running_by_code": self.manager_recovery_running_by_code,
             },
+            "deferred_stop_pending": self.deferred_stop_since is not None,
             "batteries": batteries,
             "tanks": tanks,
             "updated": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
@@ -1395,6 +1438,26 @@ class Bridge:
             return SOURCE_INVERTER
         return applied
 
+    def house_bus_measures_generator(self):
+        """True when House-bus AC (0x005A1020 Hz, 0x00501020 charger V) is the generator.
+
+        The charger that reports both sits on the House bus, so it measures
+        whatever the House selector applies: shore power on SHORE, nothing on
+        OFF and only on GENERATOR the generator.  Unknown selector: no.
+        """
+        return self.house_panel_applied_source == SOURCE_GENERATOR
+
+    def log_house_bus_ac_ignored(self, what):
+        """Log once per selector value that House-bus AC is not generator evidence."""
+        selector = self.house_panel_applied_source
+        if self._house_bus_ac_ignored_for == selector:
+            return
+        self._house_bus_ac_ignored_for = selector
+        self.log(
+            "House-bus {} not treated as generator running evidence: House "
+            "selector is {}".format(what, SOURCE_NAMES.get(selector, "UNKNOWN"))
+        )
+
     def generator_feeding_house(self):
         """True when a GENERATOR House selection is really powered."""
         if self.actual_state in GENERATOR_FEEDING_STATES:
@@ -1728,7 +1791,17 @@ class Bridge:
             # recovery.
             return False
 
+        if manual == 0 and self.external_manual_adopted and not self.manager_recovery_active:
+            # Manual run ended in Victron (GUI stop, timer expiry).
+            self.external_manual_adopted = False
         self.cached_manager_manual_start = manual
+        if manual == 0:
+            # Any later ManualStart=1 is a fresh request, not a carried-over one.
+            self.startup_manager_manual = 0
+        elif self.startup_manager_manual is None and self.in_startup_period():
+            # ManualStart as this bridge found it: 1 here means a manual run
+            # requested before the restart, not a fresh user request.
+            self.startup_manager_manual = manual
         self.cached_manager_manual_timer = max(0, timer)
         self.cached_manager_running_by_code = running_code
         self.cached_manager_running_by = running_by
@@ -1737,7 +1810,12 @@ class Bridge:
         return True
 
     def begin_manager_recovery(self, reason, force_manual=None):
-        """Protect a physically running generator while manager state recovers."""
+        """Protect a physically running generator while manager state recovers.
+
+        The guard expires MANAGER_RECOVERY_SECONDS after the replacement
+        manager has been matched (see discover_manager), never while no
+        manager exists.  See finish_manager_recovery_on_timeout.
+        """
         if self.actual_state not in (
             "STARTING",
             "RUNNING",
@@ -1804,6 +1882,41 @@ class Bridge:
         self.manager_recovery_timer = 0
         self.manager_recovery_running_by_code = None
         self.write_status()
+
+    def finish_manager_recovery_on_timeout(self):
+        """Guard expired with the replacement manager present: settle ownership.
+
+        A running generator that no Victron manual start or condition has
+        claimed is adopted as a manual run.  The suppressed /Start=0 is NOT
+        sent as a STOP: the bridge cannot tell a real stop request from the
+        replacement manager's initialisation value, and a manager that is
+        slow to re-claim an automatic run would otherwise get a STOP/START
+        cycle.  As a manual run it stays visible and one GUI tap stops it.
+        """
+        running = self.actual_state in ("STARTING", "RUNNING", "RUNNING_SETTLED")
+        fresh = self.refresh_manager_cache(force=True)
+        claimed = (
+            self.cached_manager_manual_start == 1
+            or self.cached_manager_running_by_code not in (None, 0)
+        )
+        self.log(
+            "WARNING: MANAGER RECOVERY guard timed out after {:.0f}s "
+            "(manager snapshot {}: ManualStart={}, RunningByConditionCode={})".format(
+                MANAGER_RECOVERY_SECONDS,
+                "fresh" if fresh else "stale",
+                self.cached_manager_manual_start,
+                self.cached_manager_running_by_code,
+            )
+        )
+        self.complete_manager_recovery("recovery timeout")
+
+        if running and fresh and not claimed:
+            self.log(
+                "MANAGER RECOVERY: no Victron manual start or condition claims "
+                "the running generator; adopting it as a manual run (no CAN "
+                "command is sent)"
+            )
+            self.set_manager_manual_start(1)
 
     def restore_manager_after_restart(self):
         """Restore the old manager's ownership after startstop1 is recreated."""
@@ -1938,6 +2051,11 @@ class Bridge:
                     self.refresh_manager_cache(force=True)
 
                 if self.manager_recovery_active:
+                    # The guard counts from the replacement manager's
+                    # appearance, not from the old manager's disappearance.
+                    self.manager_recovery_until = (
+                        time.monotonic() + MANAGER_RECOVERY_SECONDS
+                    )
                     self.restore_manager_after_restart()
 
                 if self.queued_manual_value is not None:
@@ -2119,11 +2237,13 @@ class Bridge:
         # yet, arm the same recovery guard used for a manager crash so its
         # eventual initialization /Start=0 cannot stop the physical genset.
         if self.manager_service is None:
+            # Owner unknown: an automatic condition may own this run.  Guard
+            # it and let the replacement manager claim it; an unclaimed run is
+            # adopted as manual when the guard ends.
             self.begin_manager_recovery(
                 "startup resync found physical generator already running",
-                force_manual=True,
+                force_manual=False,
             )
-            self.queued_manual_value = 1
             self.schedule_manager_discovery(immediate=False)
         else:
             self.adopt_existing_running_generator()
@@ -2397,6 +2517,19 @@ class Bridge:
             self.write_status()
             return True
 
+        # A /Start=0 ends a held startup START, or follows our own clearing
+        # of a stale manual run.  Neither ever sent a START.
+        held_start_withdrawn = False
+        if desired == 0:
+            self.startup_manager_manual = 0
+            if self.startup_start_held_since is not None:
+                held_start_withdrawn = True
+                self.startup_start_held_since = None
+                self.startup_start_held_reason = None
+            if self.stale_manual_clear_until is not None:
+                held_start_withdrawn = True
+                self.stale_manual_clear_until = None
+
         # This is the crucial loop-prevention rule.  When a physical Scheiber
         # command is adopted via /ManualStart, dbus_generator writes the matching
         # command state to /Start.  Accept it, but DO NOT transmit CAN again.
@@ -2441,8 +2574,24 @@ class Bridge:
             )
             return True
 
+        if desired == 1 and self.hold_carried_over_start():
+            return True
+
+        if desired == 0 and held_start_withdrawn:
+            # Nothing was sent for the held request, and a run that may be
+            # going on is not visible (it would be STARTING/RUNNING above).
+            self.log(
+                "Victron /Start=0 for a held/cleared startup run accepted "
+                "without CAN TX (no START was sent)"
+            )
+            self.write_status()
+            return True
+
         # Genuine Victron control request.
         if desired == 1:
+            if self.deferred_stop_since is not None:
+                self.log("Deferred Victron STOP dropped: Victron now requests START")
+                self.deferred_stop_since = None
             self.log("Victron requested START via {}".format(SERVICE_NAME))
             if not self.send_can(GEN_CONTROL_ID, GEN_START):
                 return False
@@ -2450,13 +2599,204 @@ class Bridge:
             self.set_state("STARTING", "Victron /Start=1")
         else:
             self.log("Victron requested STOP via {}".format(SERVICE_NAME))
-            if not self.send_can(GEN_CONTROL_ID, GEN_STOP):
-                return False
-            self.begin_transition("STOP", "victron")
-            self.set_state("STOPPING", "Victron /Start=0")
+            self.send_victron_stop("Victron /Start=0")
 
         # VeDbusService stores the new /Start value after this returns True.
         return True
+
+    def in_startup_period(self):
+        return time.monotonic() - self.startup_resync_started < STARTUP_RESYNC_SECONDS
+
+    def hold_carried_over_start(self):
+        """Hold a /Start=1 that Victron carried over a bridge restart.
+
+        A bridge restart (deploy, crash) does not restart dbus-generator: a run
+        it still wants is written to the new bridge about a second later,
+        before the physical state is known.  Sending START then would start a
+        generator that is off -- e.g. a false manual run.  So during the
+        startup period (the first STARTUP_RESYNC_SECONDS) such a request is
+        accepted without CAN TX and decided by resolve_held_start once the
+        startup resync has ended (evidence, state 00, or the window's end).
+        A START the user requests after the bridge came up is not held.
+        """
+        if not self.in_startup_period() or self.manager_recovery_active:
+            return False
+        if self.manager_service is None:
+            # After a Cerbo reboot the manager's first write can come before
+            # discovery has matched it: decide when its state is readable.
+            reason = "Victron generator manager not identified yet"
+        else:
+            self.refresh_manager_cache(force=True)
+            manual = self.cached_manager_manual_start
+            code = self.cached_manager_running_by_code
+            if manual == 1 and self.startup_manager_manual == 1:
+                reason = "manual run requested before this bridge started"
+            elif manual != 1 and code not in (None, 0, 1):
+                reason = "automatic condition {} ({})".format(
+                    code, self.cached_manager_running_by
+                )
+            else:
+                return False
+        self.startup_start_held_since = time.monotonic()
+        self.startup_start_held_reason = reason
+        self.log(
+            "STARTUP: Victron /Start=1 held without CAN TX until the generator "
+            "state is known ({})".format(reason)
+        )
+        self.write_status()
+        return True
+
+    def victron_start_is_set(self):
+        try:
+            return int(self.service["/Start"]) == 1
+        except Exception:
+            return False
+
+    def send_start_for_victron(self, why):
+        """Send a START Victron asked for earlier (held or after a clear)."""
+        self.log("STARTUP: {}: sending START".format(why))
+        if self.deferred_stop_since is not None:
+            self.deferred_stop_since = None
+        if self.send_can(GEN_CONTROL_ID, GEN_START):
+            self.begin_transition("START", "victron")
+            self.set_state("STARTING", "Victron /Start=1 (held at startup)")
+        else:
+            self.log("WARNING: START could not be sent; Victron shows /Start=1")
+
+    def resolve_held_start(self):
+        """Decide a held startup /Start=1 once the startup resync has ended."""
+        reason = self.startup_start_held_reason
+        self.startup_start_held_since = None
+        self.startup_start_held_reason = None
+
+        if self.actual_state in ("STARTING", "RUNNING", "RUNNING_SETTLED"):
+            self.log(
+                "Held startup /Start=1: generator is {}; no CAN START "
+                "needed".format(self.actual_state)
+            )
+            return
+        if not self.victron_start_is_set():
+            return
+
+        if not self.refresh_manager_cache(force=True):
+            self.log(
+                "WARNING: held startup /Start=1 ({}) but the generator "
+                "manager is not readable; no CAN START sent".format(reason)
+            )
+            self.write_status()
+            return
+        manual = self.cached_manager_manual_start
+        code = self.cached_manager_running_by_code
+        if manual == 1 and self.startup_manager_manual == 1:
+            # The generator was not seen running: the manual run is stale (a
+            # false adoption, or stopped while the bridge was down).  Clear it
+            # instead of starting the generator.  With the House on Shore/OFF a
+            # real run is invisible here; it is left alone, no STOP is sent.
+            self.log(
+                "STARTUP: generator not seen running ({}): clearing the stale "
+                "Victron manual run (/ManualStart=0); no CAN START sent".format(
+                    self.actual_state
+                )
+            )
+            self.stale_manual_clear_until = (
+                time.monotonic() + STALE_MANUAL_CLEAR_SECONDS
+            )
+            try:
+                cleared = self.dbus_set(self.manager_service, "/ManualStart", 0)
+            except Exception as e:
+                # The manager may still have applied it: keep the (time-
+                # limited) window so its /Start=0 sends no STOP.
+                self.log("ManualStart clear: {}".format(e))
+                cleared = True
+            if not cleared:
+                self.stale_manual_clear_until = None
+                self.log(
+                    "WARNING: could not clear /ManualStart; Victron shows a run "
+                    "the generator is not doing -- press Stop on the Generator page"
+                )
+        elif manual == 1 or code not in (None, 0, 1):
+            # A fresh manual request, or a live automatic condition (re-
+            # evaluated every second by the manager), not a stale flag.
+            self.send_start_for_victron(
+                "Victron still wants the generator ({}) and it was not seen "
+                "running".format(
+                    "manual run" if manual == 1 else self.cached_manager_running_by
+                )
+            )
+        else:
+            self.log(
+                "WARNING: held startup /Start=1 ({}) but the manager shows no "
+                "run request; no CAN START sent".format(reason)
+            )
+        self.write_status()
+
+    def finish_stale_manual_clear(self):
+        """The manager kept /Start=1 after its manual run was cleared."""
+        self.stale_manual_clear_until = None
+        if not self.victron_start_is_set():
+            return
+        if self.actual_state in ("STARTING", "RUNNING", "RUNNING_SETTLED"):
+            return
+        self.refresh_manager_cache(force=True)
+        self.send_start_for_victron(
+            "/Start is still 1 after clearing the stale manual run, so an "
+            "automatic condition ({}) wants the generator".format(
+                self.cached_manager_running_by
+            )
+        )
+        self.write_status()
+
+    def send_victron_stop(self, reason):
+        """Send a Victron-requested STOP, or keep it until CAN can send it.
+
+        A STOP is always accepted: rejecting it would leave /Start=1 while the
+        manager believes the generator is stopped, and nothing would ever send
+        the STOP later.
+        """
+        if not self.send_can(GEN_CONTROL_ID, GEN_STOP):
+            if self.deferred_stop_since is None:
+                self.deferred_stop_since = time.monotonic()
+                self.log(
+                    "STOP could not be sent ({}); it will be sent as soon as "
+                    "CAN works again".format(reason)
+                )
+            self.write_status()
+            return False
+        self.deferred_stop_since = None
+        self.begin_transition("STOP", "victron")
+        self.set_state("STOPPING", reason)
+        return True
+
+    def maybe_send_deferred_stop(self, now):
+        if self.deferred_stop_since is None or self.can is None:
+            return
+        if now - self.deferred_stop_last_attempt < 2.0:
+            return
+        self.deferred_stop_last_attempt = now
+        age = now - self.deferred_stop_since
+        if age > DEFERRED_STOP_MAX_AGE:
+            self.log(
+                "WARNING: deferred Victron STOP dropped after {:.0f}s: CAN was "
+                "down too long to know the generator's state; Victron shows "
+                "/Start=0, stop the generator at the panel if it is running".format(age)
+            )
+            self.deferred_stop_since = None
+            return
+        if self.actual_state in ("STOPPING", "STOPPED", "OFF_IDLE"):
+            self.log("Deferred Victron STOP dropped: generator is already {}".format(
+                self.actual_state))
+            self.deferred_stop_since = None
+            return
+        try:
+            start = int(self.service["/Start"])
+        except Exception:
+            start = 0
+        if start != 0:
+            self.log("Deferred Victron STOP dropped: /Start is {} again".format(start))
+            self.deferred_stop_since = None
+            return
+        self.log("Sending deferred Victron STOP (requested {:.0f}s ago)".format(age))
+        self.send_victron_stop("deferred Victron /Start=0")
 
     # ------------------------------------------------------------------
     # State machine
@@ -2507,6 +2847,20 @@ class Bridge:
         if new_state in ("STOPPED", "OFF_IDLE"):
             self.service["/Ac/Frequency"] = 0.0
             self.service["/Ac/L1/Frequency"] = 0.0
+
+        if new_state in ("STOPPING", "STOPPED", "OFF_IDLE"):
+            if self.manager_recovery_active:
+                # Nothing left to protect, and restoring ManualStart=1 later
+                # would make the replacement manager start it again.
+                self.complete_manager_recovery(
+                    "generator {} during manager recovery".format(new_state)
+                )
+            if self.queued_manual_value == 1:
+                self.log("Queued /ManualStart=1 dropped: generator is {}".format(new_state))
+                self.queued_manual_value = None
+            self.startup_running_adoption_pending = False
+        if new_state in ("STOPPED", "OFF_IDLE"):
+            self.external_manual_adopted = False
 
         # IMPORTANT: there is intentionally NO assignment to /Start here.
         # /StatusCode is feedback; /Start is command state owned by Victron.
@@ -2707,6 +3061,14 @@ class Bridge:
                 previous = self.house_panel_applied_source
                 self.house_panel_applied_source = source
                 self.applied_source_unanswered_queries = 0
+                if source != SOURCE_GENERATOR:
+                    if self.running_candidate_since is not None:
+                        self.log(
+                            "House selector left GENERATOR: dropping the "
+                            "pending nominal-frequency RUNNING confirmation"
+                        )
+                    self.running_candidate_since = None
+                    self.startup_charger_ac_samples = 0
 
             # Periodic RTR re-queries return the unchanged state every minute;
             # only log real changes (and the first answer).
@@ -2897,6 +3259,19 @@ class Bridge:
                         STARTUP_CHARGER_AC_MIN
                         <= charger_ac_voltage
                         <= STARTUP_CHARGER_AC_MAX
+                        and not self.house_bus_measures_generator()
+                    ):
+                        # Same House-bus charger as the frequency: on SHORE it
+                        # measures shore power (field 2026-12-04, generator
+                        # off), so it is no running evidence.
+                        self.startup_charger_ac_samples = 0
+                        self.log_house_bus_ac_ignored(
+                            "charger AC {:.1f} V".format(charger_ac_voltage)
+                        )
+                    elif (
+                        STARTUP_CHARGER_AC_MIN
+                        <= charger_ac_voltage
+                        <= STARTUP_CHARGER_AC_MAX
                     ):
                         self.startup_charger_ac_samples += 1
                         if (
@@ -3026,7 +3401,18 @@ class Bridge:
 
             self.log("RX generator frequency {:.1f} Hz".format(frequency))
 
-            if RUNNING_FREQ_MIN <= frequency <= RUNNING_FREQ_MAX:
+            if (
+                RUNNING_FREQ_MIN <= frequency <= RUNNING_FREQ_MAX
+                and not self.house_bus_measures_generator()
+            ):
+                # Measured on the House bus: with the selector on SHORE this is
+                # shore power (field 2026-12-04, generator off).  Neither start
+                # nor running evidence; state frames still are.
+                if self.running_candidate_since is not None:
+                    self.running_candidate_since = None
+                self.log_house_bus_ac_ignored("{:.1f} Hz".format(frequency))
+
+            elif RUNNING_FREQ_MIN <= frequency <= RUNNING_FREQ_MAX:
                 if self.startup_resync_active:
                     self.resync_running_generator(
                         "generator-specific nominal frequency {:.1f} Hz".format(
@@ -3111,14 +3497,12 @@ class Bridge:
 
         if (
             self.manager_recovery_active
+            and self.manager_service is not None
             and now >= self.manager_recovery_until
         ):
-            self.log(
-                "WARNING: MANAGER RECOVERY guard timed out after {:.0f}s; "
-                "physical generator state remains authoritative and no CAN "
-                "STOP is being invented".format(MANAGER_RECOVERY_SECONDS)
-            )
-            self.complete_manager_recovery("recovery timeout")
+            self.finish_manager_recovery_on_timeout()
+
+        self.maybe_send_deferred_stop(now)
 
         if (
             self.startup_resync_active
@@ -3131,6 +3515,27 @@ class Bridge:
                 "Startup resync window ended without positive running evidence"
             )
             self.write_status()
+
+        if (
+            self.startup_start_held_since is not None
+            and not self.startup_resync_active
+            and self.manager_service is not None
+        ):
+            self.resolve_held_start()
+        elif (
+            self.startup_start_held_since is not None
+            and now - self.startup_start_held_since > 2 * STARTUP_RESYNC_SECONDS
+        ):
+            # No manager to ask: never send a START we cannot attribute.
+            self.log("Held startup /Start=1 dropped: no generator manager")
+            self.startup_start_held_since = None
+            self.startup_start_held_reason = None
+
+        if (
+            self.stale_manual_clear_until is not None
+            and now >= self.stale_manual_clear_until
+        ):
+            self.finish_stale_manual_clear()
 
         # Nominal-frequency confirmation hold.
         if self.running_candidate_since is not None:

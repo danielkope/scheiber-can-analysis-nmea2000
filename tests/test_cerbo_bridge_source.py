@@ -5,7 +5,7 @@ import unittest
 
 
 EXPECTED_SHA256 = (
-    "baa1c3aed2d8595fd2907d21e843e3056276b106046e3dd7d4c182298df7dd98"
+    "afc3c66a6ecf0264140ce5cb8c3ade3e2b6245056b6e96dbe9db3504f2d2b273"
 )
 
 
@@ -30,7 +30,7 @@ class TestCerboBridgeSource(unittest.TestCase):
     def test_canonical_source_version(self):
         source_path = Path(__file__).resolve().parent.parent / "cerbo" / "bridge.py"
         content = source_path.read_text(encoding="utf-8")
-        self.assertIn('BRIDGE_VERSION = "5.11.0"', content)
+        self.assertIn('BRIDGE_VERSION = "5.12.1"', content)
 
     def test_vessel_tank_capacities(self):
         source_path = Path(__file__).resolve().parent.parent / "cerbo" / "bridge.py"
@@ -152,6 +152,22 @@ class TestCerboBridgeSource(unittest.TestCase):
         self.assertIn("autoCycleActive", controller["func"])
         self.assertIn("soc >= 92", controller["func"])
         self.assertNotIn("HousePanelAppliedSource", controller["func"])
+
+        by_id = {node["id"]: node for node in flow}
+        relay2_out = by_id["9a7a7c1afa8c3653"]
+        # Never write Relay 2 on deploy/restart: that switched a manual charge off.
+        self.assertIn(relay2_out.get("initial"), ("", None))
+        relay2_in = by_id["c4a1e7d2b9f03a61"]
+        self.assertEqual(relay2_in["path"], "/Relay/1/State")
+        self.assertEqual(by_id[relay2_in["wires"][0][0]]["rules"][0]["to"], "relay2")
+        tick = by_id["e3f70b6c2d9a4158"]
+        self.assertEqual(tick["wires"], [["95e4c21e3bf0f8a4"]])
+        self.assertIn("if (!ready)", controller["func"])
+        # Empty D-Bus values must not read as 0 (override OFF -> charger off).
+        self.assertIn("function valid(v)", controller["func"])
+        self.assertNotIn("Number(msg.manualOverride)", controller["func"])
+        for key in ("soc", "manualOverride", "activeSource", "relay2"):
+            self.assertIn('"{}"'.format(key), controller["initialize"])
 
         installer = (cerbo_dir / "install.sh").read_text(encoding="utf-8")
         self.assertIn('fetch_file "node-red-house-charger-flow.json"', installer)
