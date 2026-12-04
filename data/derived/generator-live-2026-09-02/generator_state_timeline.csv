@@ -1,0 +1,2 @@
+line_number,timestamp,relative_seconds,interface,can_id,data_hex,signal,raw_value,engineering_value,state_before,state_after,transition_phase,accepted,confidence,notes
+412,1788377765.771614,17.454956,can0,02440B88,01,RUNNING_SETTLED_STATUS,1,RUNNING_SETTLED,UNKNOWN,RUNNING_SETTLED,none,True,high,0x02440B88#01 is the settled terminal state after startup.

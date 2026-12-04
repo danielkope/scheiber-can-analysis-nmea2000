@@ -1,0 +1,163 @@
+spawn ssh -o ConnectTimeout=10 root@venus.local date -u +%Y-%m-%dT%H:%M:%SZ; tail -n 160 /data/scheiber-gx/bridge.log
+root@venus.local's password: 
+2026-09-02T19:37:21Z
+2026-08-31 11:50:51 TX RTR applied-source state query: A/C panel 02400B90
+2026-08-31 11:50:52 RX House panel applied source: GENERATOR (04)
+2026-08-31 11:50:52 RX AC panel applied source: GENERATOR (04)
+2026-08-31 11:51:11 Matched Victron generator manager com.victronenergy.generator.startstop1 -> com.victronenergy.genset.scheiber
+2026-08-31 11:51:16 Startup resync window ended without positive running evidence
+2026-08-31 19:44:02 RX external generator command 02460B88#01 (START)
+2026-08-31 19:44:02 ACTUAL GENERATOR STATE: UNKNOWN -> STARTING (external Scheiber START command)
+2026-08-31 19:44:02 Adopted external generator START into Victron manual control (/ManualStart=1)
+2026-08-31 19:44:02 RX generator state 02440B88#02
+2026-08-31 19:44:03 RX generator state 02440B88#03
+2026-08-31 19:44:03 Victron synchronized /Start=1 after external CAN command; duplicate CAN TX suppressed
+2026-08-31 19:44:05 RX generator state 02440B88#02
+2026-08-31 19:44:15 RX generator frequency 50.0 Hz
+2026-08-31 19:44:15 Nominal generator frequency seen; starting 3.0s RUNNING confirmation delay
+2026-08-31 19:44:16 RX generator state 02440B88#03
+2026-08-31 19:44:18 RX AC ramp transition marker: 0x01
+2026-08-31 19:44:18 RX shared AC transition: RAMP-DOWN (0x02); Mastervolt enable state unchanged while external source is selected
+2026-08-31 19:44:18 ACTUAL GENERATOR STATE: STARTING -> RUNNING (generator-specific nominal frequency confirmed)
+2026-08-31 19:44:18 GENERATOR RUNNING CONFIRMED after 15.9s
+2026-08-31 19:44:32 RX generator state 02440B88#01
+2026-08-31 19:44:32 ACTUAL GENERATOR STATE: RUNNING -> RUNNING_SETTLED (Scheiber settled-running state 01)
+2026-08-31 19:44:32 Generator reached settled RUNNING state 01
+2026-08-31 20:32:01 RX generator frequency 50.0 Hz
+2026-09-01 01:33:10 RX generator frequency 50.0 Hz
+2026-09-01 04:35:18 RX generator frequency 50.0 Hz
+2026-09-01 07:50:32 RX generator frequency 50.0 Hz
+2026-09-01 08:09:38 RX external generator command 02460B88#02 (STOP)
+2026-09-01 08:09:38 ACTUAL GENERATOR STATE: RUNNING_SETTLED -> STOPPING (external Scheiber STOP command)
+2026-09-01 08:09:38 Adopted external generator STOP into Victron manual control (/ManualStart=0)
+2026-09-01 08:09:38 RX generator state 02440B88#05
+2026-09-01 08:09:38 RX generator state 02440B88#04
+2026-09-01 08:09:39 Victron synchronized /Start=0 after external CAN command; duplicate CAN TX suppressed
+2026-09-01 08:09:39 RX generator frequency 0.0 Hz
+2026-09-01 08:09:39 ACTUAL GENERATOR STATE: STOPPING -> STOPPED (generator-specific frequency 0.0 Hz)
+2026-09-01 08:09:39 GENERATOR STOPPED CONFIRMED at 0.0 Hz
+2026-09-01 08:09:50 RX shared AC transition: RAMP-UP (0x03); Mastervolt enable state unchanged while external source is selected
+2026-09-01 08:10:38 RX generator state 02440B88#00
+2026-09-01 08:10:38 ACTUAL GENERATOR STATE: STOPPED -> OFF_IDLE (Scheiber settled-off state 00)
+2026-09-01 08:10:38 Generator reached settled OFF / IDLE state 00
+2026-09-01 08:18:22 RX shared AC transition: RAMP-DOWN (0x02); Mastervolt enable state unchanged while external source is selected
+2026-09-01 08:18:38 RX shared AC transition: RAMP-UP (0x03); Mastervolt enable state unchanged while external source is selected
+2026-09-01 22:28:54 Victron requested START via com.victronenergy.genset.scheiber
+2026-09-01 22:28:54 TX 02460B88#01
+2026-09-01 22:28:54 ACTUAL GENERATOR STATE: OFF_IDLE -> STARTING (Victron /Start=1)
+2026-09-01 22:28:54 RX generator state 02440B88#02
+2026-09-01 22:28:54 RX generator state 02440B88#03
+2026-09-01 22:28:56 RX generator state 02440B88#02
+2026-09-01 22:29:04 RX generator frequency 55.0 Hz
+2026-09-01 22:29:05 RX generator frequency 50.0 Hz
+2026-09-01 22:29:05 Nominal generator frequency seen; starting 3.0s RUNNING confirmation delay
+2026-09-01 22:29:06 RX generator state 02440B88#03
+2026-09-01 22:29:07 RX shared AC transition: RAMP-DOWN (0x02); Mastervolt enable state unchanged while external source is selected
+2026-09-01 22:29:08 ACTUAL GENERATOR STATE: STARTING -> RUNNING (generator-specific nominal frequency confirmed)
+2026-09-01 22:29:08 GENERATOR RUNNING CONFIRMED after 14.6s
+2026-09-01 22:29:24 RX generator state 02440B88#01
+2026-09-01 22:29:24 ACTUAL GENERATOR STATE: RUNNING -> RUNNING_SETTLED (Scheiber settled-running state 01)
+2026-09-01 22:29:24 Generator reached settled RUNNING state 01
+2026-09-02 00:59:58 RX generator frequency 50.0 Hz
+2026-09-02 04:54:02 RX generator frequency 50.0 Hz
+2026-09-02 06:29:23 Victron requested STOP via com.victronenergy.genset.scheiber
+2026-09-02 06:29:23 TX 02460B88#02
+2026-09-02 06:29:23 ACTUAL GENERATOR STATE: RUNNING_SETTLED -> STOPPING (Victron /Start=0)
+2026-09-02 06:29:23 RX generator state 02440B88#05
+2026-09-02 06:29:23 RX generator state 02440B88#04
+2026-09-02 06:29:24 RX generator frequency 40.0 Hz
+2026-09-02 06:29:25 RX generator frequency 0.0 Hz
+2026-09-02 06:29:25 ACTUAL GENERATOR STATE: STOPPING -> STOPPED (generator-specific frequency 0.0 Hz)
+2026-09-02 06:29:25 GENERATOR STOPPED CONFIRMED at 0.0 Hz
+2026-09-02 06:29:35 RX shared AC transition: RAMP-UP (0x03); Mastervolt enable state unchanged while external source is selected
+2026-09-02 06:30:23 RX generator state 02440B88#00
+2026-09-02 06:30:23 ACTUAL GENERATOR STATE: STOPPED -> OFF_IDLE (Scheiber settled-off state 00)
+2026-09-02 06:30:23 Generator reached settled OFF / IDLE state 00
+2026-09-02 19:18:51 RX external generator command 02460B88#01 (START)
+2026-09-02 19:18:51 ACTUAL GENERATOR STATE: OFF_IDLE -> STARTING (external Scheiber START command)
+2026-09-02 19:18:51 Adopted external generator START into Victron manual control (/ManualStart=1)
+2026-09-02 19:18:51 RX generator state 02440B88#02
+2026-09-02 19:18:51 Victron synchronized /Start=1 after external CAN command; duplicate CAN TX suppressed
+2026-09-02 19:18:52 RX generator state 02440B88#03
+2026-09-02 19:18:53 RX generator state 02440B88#02
+2026-09-02 19:19:01 RX generator frequency 50.0 Hz
+2026-09-02 19:19:01 Nominal generator frequency seen; starting 3.0s RUNNING confirmation delay
+2026-09-02 19:19:02 RX generator state 02440B88#03
+2026-09-02 19:19:04 RX shared AC transition: RAMP-DOWN (0x02); Mastervolt enable state unchanged while external source is selected
+2026-09-02 19:19:04 ACTUAL GENERATOR STATE: STARTING -> RUNNING (generator-specific nominal frequency confirmed)
+2026-09-02 19:19:04 GENERATOR RUNNING CONFIRMED after 13.2s
+2026-09-02 19:19:21 RX generator state 02440B88#01
+2026-09-02 19:19:21 ACTUAL GENERATOR STATE: RUNNING -> RUNNING_SETTLED (Scheiber settled-running state 01)
+2026-09-02 19:19:21 Generator reached settled RUNNING state 01
+2026-09-02 19:24:42 RX generator frequency 45.0 Hz
+2026-09-02 19:24:49 RX generator state 02440B88#00
+2026-09-02 19:24:49 ACTUAL GENERATOR STATE: RUNNING_SETTLED -> OFF_IDLE (Scheiber settled-off state 00)
+2026-09-02 19:24:49 Generator reached settled OFF / IDLE state 00
+2026-09-02 19:24:51 RX generator frequency 0.0 Hz
+2026-09-02 19:24:51 ACTUAL GENERATOR STATE: OFF_IDLE -> STOPPED (generator-specific frequency 0.0 Hz)
+2026-09-02 19:24:51 GENERATOR STOPPED CONFIRMED at 0.0 Hz
+2026-09-02 19:25:01 RX shared AC transition: RAMP-UP (0x03); Mastervolt enable state unchanged while external source is selected
+2026-09-02 19:25:19 RX external generator command 02460B88#01 (START)
+2026-09-02 19:25:19 ACTUAL GENERATOR STATE: STOPPED -> STARTING (external Scheiber START command)
+2026-09-02 19:25:19 Victron manager /ManualStart already 1; waiting for command synchronization
+2026-09-02 19:25:19 RX generator state 02440B88#02
+2026-09-02 19:25:21 RX generator state 02440B88#03
+2026-09-02 19:25:21 RX generator state 02440B88#02
+2026-09-02 19:25:27 RX generator frequency 50.0 Hz
+2026-09-02 19:25:27 Nominal generator frequency seen; starting 3.0s RUNNING confirmation delay
+2026-09-02 19:25:28 RX generator state 02440B88#03
+2026-09-02 19:25:29 External-command adoption window expired before matching Victron /Start write
+2026-09-02 19:25:30 RX shared AC transition: RAMP-DOWN (0x02); Mastervolt enable state unchanged while external source is selected
+2026-09-02 19:25:30 ACTUAL GENERATOR STATE: STARTING -> RUNNING (generator-specific nominal frequency confirmed)
+2026-09-02 19:25:30 GENERATOR RUNNING CONFIRMED after 11.5s
+2026-09-02 19:25:49 RX generator state 02440B88#01
+2026-09-02 19:25:49 ACTUAL GENERATOR STATE: RUNNING -> RUNNING_SETTLED (Scheiber settled-running state 01)
+2026-09-02 19:25:49 Generator reached settled RUNNING state 01
+2026-09-02 19:28:39 RX generator frequency 45.0 Hz
+2026-09-02 19:28:47 RX generator state 02440B88#00
+2026-09-02 19:28:47 ACTUAL GENERATOR STATE: RUNNING_SETTLED -> OFF_IDLE (Scheiber settled-off state 00)
+2026-09-02 19:28:47 Generator reached settled OFF / IDLE state 00
+2026-09-02 19:28:48 RX generator frequency 0.0 Hz
+2026-09-02 19:28:48 ACTUAL GENERATOR STATE: OFF_IDLE -> STOPPED (generator-specific frequency 0.0 Hz)
+2026-09-02 19:28:48 GENERATOR STOPPED CONFIRMED at 0.0 Hz
+2026-09-02 19:28:58 RX shared AC transition: RAMP-UP (0x03); Mastervolt enable state unchanged while external source is selected
+2026-09-02 19:33:34 RX external generator command 02460B88#01 (START)
+2026-09-02 19:33:34 ACTUAL GENERATOR STATE: STOPPED -> STARTING (external Scheiber START command)
+2026-09-02 19:33:34 Victron manager /ManualStart already 1; waiting for command synchronization
+2026-09-02 19:33:34 RX generator state 02440B88#02
+2026-09-02 19:33:35 RX generator state 02440B88#03
+2026-09-02 19:33:36 RX generator state 02440B88#02
+2026-09-02 19:33:42 RX generator frequency 50.0 Hz
+2026-09-02 19:33:42 Nominal generator frequency seen; starting 3.0s RUNNING confirmation delay
+2026-09-02 19:33:44 External-command adoption window expired before matching Victron /Start write
+2026-09-02 19:33:45 ACTUAL GENERATOR STATE: STARTING -> RUNNING (generator-specific nominal frequency confirmed)
+2026-09-02 19:33:45 GENERATOR RUNNING CONFIRMED after 11.7s
+2026-09-02 19:33:46 RX generator state 02440B88#03
+2026-09-02 19:33:46 RX shared AC transition: RAMP-DOWN (0x02); Mastervolt enable state unchanged while external source is selected
+2026-09-02 19:34:04 RX generator state 02440B88#01
+2026-09-02 19:34:04 ACTUAL GENERATOR STATE: RUNNING -> RUNNING_SETTLED (Scheiber settled-running state 01)
+2026-09-02 19:34:04 Generator reached settled RUNNING state 01
+2026-09-02 19:35:10 RX generator frequency 45.0 Hz
+2026-09-02 19:35:17 RX generator state 02440B88#00
+2026-09-02 19:35:17 ACTUAL GENERATOR STATE: RUNNING_SETTLED -> OFF_IDLE (Scheiber settled-off state 00)
+2026-09-02 19:35:17 Generator reached settled OFF / IDLE state 00
+2026-09-02 19:35:18 RX generator frequency 0.0 Hz
+2026-09-02 19:35:18 ACTUAL GENERATOR STATE: OFF_IDLE -> STOPPED (generator-specific frequency 0.0 Hz)
+2026-09-02 19:35:18 GENERATOR STOPPED CONFIRMED at 0.0 Hz
+2026-09-02 19:35:29 RX shared AC transition: RAMP-UP (0x03); Mastervolt enable state unchanged while external source is selected
+2026-09-02 19:35:35 RX external generator command 02460B88#01 (START)
+2026-09-02 19:35:35 ACTUAL GENERATOR STATE: STOPPED -> STARTING (external Scheiber START command)
+2026-09-02 19:35:35 Victron manager /ManualStart already 1; waiting for command synchronization
+2026-09-02 19:35:35 RX generator state 02440B88#02
+2026-09-02 19:35:37 RX generator state 02440B88#03
+2026-09-02 19:35:37 RX generator state 02440B88#02
+2026-09-02 19:35:44 RX generator frequency 50.0 Hz
+2026-09-02 19:35:44 Nominal generator frequency seen; starting 3.0s RUNNING confirmation delay
+2026-09-02 19:35:45 RX generator state 02440B88#03
+2026-09-02 19:35:45 External-command adoption window expired before matching Victron /Start write
+2026-09-02 19:35:47 RX shared AC transition: RAMP-DOWN (0x02); Mastervolt enable state unchanged while external source is selected
+2026-09-02 19:35:47 ACTUAL GENERATOR STATE: STARTING -> RUNNING (generator-specific nominal frequency confirmed)
+2026-09-02 19:35:47 GENERATOR RUNNING CONFIRMED after 11.5s
+2026-09-02 19:36:05 RX generator state 02440B88#01
+2026-09-02 19:36:05 ACTUAL GENERATOR STATE: RUNNING -> RUNNING_SETTLED (Scheiber settled-running state 01)
+2026-09-02 19:36:05 Generator reached settled RUNNING state 01

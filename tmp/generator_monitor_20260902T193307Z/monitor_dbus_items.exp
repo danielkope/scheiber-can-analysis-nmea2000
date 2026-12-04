@@ -1,0 +1,41 @@
+#!/usr/bin/expect -f
+
+set timeout 780
+set fh [open "ssh.pass" r]
+set pw [string trim [read $fh]]
+close $fh
+
+set remote_script {
+printf 'DBUS_MONITOR_REMOTE_START='
+date -u +%Y-%m-%dT%H:%M:%SZ
+i=0
+while [ "$i" -le 40 ]; do
+    printf '=== DBUS_SAMPLE index=%s epoch=%s utc=' "$i" "$(date +%s)"
+    date -u +%Y-%m-%dT%H:%M:%SZ
+    printf '%s\n' '--- GENSET_GETITEMS ---'
+    dbus -y com.victronenergy.genset.scheiber / GetItems 2>&1
+    printf '%s\n' '--- MANAGER_GETITEMS ---'
+    dbus -y com.victronenergy.generator.startstop1 / GetItems 2>&1
+    printf '%s\n' '--- END_DBUS_SAMPLE ---'
+    if [ "$i" -lt 40 ]; then sleep 13; fi
+    i=$((i + 1))
+done
+printf 'DBUS_MONITOR_REMOTE_END='
+date -u +%Y-%m-%dT%H:%M:%SZ
+}
+
+spawn ssh -o StrictHostKeyChecking=accept-new -o ConnectTimeout=10 root@venus.local $remote_script
+expect {
+    -re "(?i)password:" {
+        send -- "$pw\r"
+        exp_continue
+    }
+    timeout {
+        puts stderr "ERROR: D-Bus monitoring SSH session exceeded timeout"
+        exit 124
+    }
+    eof {}
+}
+
+catch wait result
+exit [lindex $result 3]

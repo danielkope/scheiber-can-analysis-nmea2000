@@ -1,0 +1,174 @@
+{
+  "ac_panel_applied_source": 4,
+  "ac_panel_applied_source_text": "GENERATOR",
+  "ac_panel_voltage_v": 110.0,
+  "actual_state": "RUNNING_SETTLED",
+  "batteries": {
+    "engine_port": {
+      "can_id": "00561008",
+      "current_a": null,
+      "decode": "V=LE16[2..3]*0.1 confirmed (60A charger B3 Port starter)",
+      "last_update_monotonic": 200778.675140849,
+      "name": "Port Engine Starter Battery",
+      "power_w": null,
+      "soc_percent": null,
+      "temperature_c": null,
+      "voltage_v": 13.5
+    },
+    "engine_starboard": {
+      "can_id": "00501008",
+      "current_a": null,
+      "decode": "V=LE16[0..1]*0.1 confirmed (60A charger B1 Starboard starter)",
+      "last_update_monotonic": 201399.841714104,
+      "name": "Starboard Engine Starter Battery",
+      "power_w": null,
+      "soc_percent": null,
+      "temperature_c": null,
+      "voltage_v": 13.5
+    },
+    "generator": {
+      "can_id": "00501020",
+      "current_a": null,
+      "decode": "V=LE16*0.1 generator-starter correlation",
+      "last_update_monotonic": 201398.913249604,
+      "name": "Generator Starter Battery",
+      "power_w": null,
+      "soc_percent": null,
+      "temperature_c": null,
+      "voltage_v": 14.3
+    },
+    "house1": {
+      "can_id": "06020580",
+      "current_a": 4.3,
+      "decode": "V=LE16*0.01 confirmed; I=(LE16-0x4E00)*0.1 candidate; T=LE16-40 degC confirmed; SoC unavailable",
+      "last_update_monotonic": 201388.570461515,
+      "name": "Scheiber House Bank 1",
+      "power_w": 57.3,
+      "soc_percent": null,
+      "temperature_c": 31.0,
+      "voltage_v": 13.32
+    },
+    "house2": {
+      "can_id": "06060580",
+      "current_a": 4.2,
+      "decode": "V=LE16*0.01 confirmed; I=(LE16-0x4E00)*0.1 candidate; T=LE16-40 degC confirmed; SoC unavailable",
+      "last_update_monotonic": 201388.969366307,
+      "name": "Scheiber House Bank 2",
+      "power_w": 55.9,
+      "soc_percent": null,
+      "temperature_c": 30.0,
+      "voltage_v": 13.32
+    },
+    "house3": {
+      "can_id": "060A0580",
+      "current_a": 4.1,
+      "decode": "V=LE16*0.01 confirmed; I=(LE16-0x4E00)*0.1 candidate; T=LE16-40 degC confirmed; SoC unavailable",
+      "last_update_monotonic": 201386.975483431,
+      "name": "Scheiber House Bank 3",
+      "power_w": 54.6,
+      "soc_percent": null,
+      "temperature_c": 30.0,
+      "voltage_v": 13.31
+    },
+    "house4": {
+      "can_id": "060E0580",
+      "current_a": 4.3,
+      "decode": "V=LE16*0.01 confirmed; I=(LE16-0x4E00)*0.1 candidate; T=LE16-40 degC confirmed; SoC unavailable",
+      "last_update_monotonic": 201289.06840276,
+      "name": "Scheiber House Bank 4",
+      "power_w": 57.2,
+      "soc_percent": null,
+      "temperature_c": 30.0,
+      "voltage_v": 13.31
+    },
+    "house5": {
+      "can_id": "06120580",
+      "current_a": 4.3,
+      "decode": "V=LE16*0.01 confirmed; I=(LE16-0x4E00)*0.1 candidate; T=LE16-40 degC confirmed; SoC unavailable",
+      "last_update_monotonic": 201392.570564517,
+      "name": "Scheiber House Bank 5",
+      "power_w": 57.3,
+      "soc_percent": null,
+      "temperature_c": 31.0,
+      "voltage_v": 13.32
+    },
+    "house6": {
+      "can_id": "06160580",
+      "current_a": 4.5,
+      "decode": "V=LE16*0.01 confirmed; I=(LE16-0x4E00)*0.1 candidate; T=LE16-40 degC confirmed; SoC unavailable",
+      "last_update_monotonic": 201397.763164811,
+      "name": "Scheiber House Bank 6",
+      "power_w": 59.9,
+      "soc_percent": null,
+      "temperature_c": 31.0,
+      "voltage_v": 13.32
+    }
+  },
+  "connected": 1,
+  "external_manual_adopted": true,
+  "house_panel_applied_source": 4,
+  "house_panel_applied_source_text": "GENERATOR",
+  "house_panel_voltage_v": 230.0,
+  "last_ac_module_frequency_hz": 0.0,
+  "last_ac_module_voltage_v": 0.0,
+  "last_frequency_hz": 50.0,
+  "last_generator_charger_ac_voltage_v": 227.0,
+  "last_generator_charger_current_a": 10.9,
+  "last_scheiber_state_code": 1,
+  "last_starter_voltage_v": 14.3,
+  "manager_cache": {
+    "manual_start": 1,
+    "manual_start_timer": 0,
+    "running_by": "manual",
+    "running_by_code": 1,
+    "state": 1,
+    "updated_monotonic": 201399.668938479
+  },
+  "manager_recovery": {
+    "active": false,
+    "reason": null,
+    "restore_manual": false,
+    "running_by_code": null,
+    "timer": 0
+  },
+  "manager_service": "com.victronenergy.generator.startstop1",
+  "mastervolt_inverter_state": 1,
+  "mastervolt_inverter_state_text": "ON",
+  "pending": null,
+  "pending_origin": null,
+  "startup_charger_ac_samples": 0,
+  "startup_resync_active": false,
+  "state_reason": "Scheiber settled-running state 01",
+  "status_code": 8,
+  "tanks": {
+    "diesel1": {
+      "capacity_m3": 0.52,
+      "fluid_type": 0,
+      "last_update_monotonic": 201399.734568604,
+      "level_percent": 53.0,
+      "name": "Port Diesel Tank",
+      "raw_value": 53,
+      "remaining_m3": 0.276
+    },
+    "diesel2": {
+      "capacity_m3": 0.52,
+      "fluid_type": 0,
+      "last_update_monotonic": 201399.734611354,
+      "level_percent": 79.0,
+      "name": "Starboard Diesel Tank",
+      "raw_value": 79,
+      "remaining_m3": 0.411
+    },
+    "fresh": {
+      "capacity_m3": 0.6,
+      "fluid_type": 1,
+      "last_update_monotonic": 201399.734496187,
+      "level_percent": 79.0,
+      "name": "Fresh Water Tank",
+      "raw_value": 79,
+      "remaining_m3": 0.474
+    }
+  },
+  "updated": "2026-09-02 19:46:14",
+  "victron_command_start": 1
+}

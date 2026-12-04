@@ -1,0 +1,3 @@
+line_number,timestamp,relative_seconds,interface,can_id,data_hex,category,name,value,unit,datatype,endian,scale,offset,confidence,status,notes
+412,1788377765.771614,17.454956,can0,02440B88,01,generator,generator_status,RUNNING_SETTLED,enum,uint8 enum,,1,0,high,confirmed,"0x00=OFF_IDLE, 0x01=RUNNING_SETTLED, 0x02/0x03=STARTING, 0x04/0x05=STOPPING. 0x00 was confirmed in follow-on work and is not present in the baseline capture."
+412,1788377765.771614,17.454956,can0,02440B88,01,generator,generator_status_raw,1,raw,uint8,,1,0,high,confirmed,Raw generator lifecycle/status byte on CAN ID 0x02440B88.

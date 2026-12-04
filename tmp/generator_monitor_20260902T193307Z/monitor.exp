@@ -1,0 +1,67 @@
+#!/usr/bin/expect -f
+
+set timeout 720
+set fh [open "ssh.pass" r]
+set pw [string trim [read $fh]]
+close $fh
+
+set remote_script {
+dbq() {
+    svc="$1"
+    path="$2"
+    printf '%s/%s=' "$svc" "$path"
+    timeout 4 dbus -y "$svc" "/$path" GetValue 2>&1
+    rc=$?
+    if [ "$rc" -ne 0 ]; then printf 'DBUS_RC=%s\n' "$rc"; fi
+}
+
+printf 'MONITOR_REMOTE_START='
+date -u +%Y-%m-%dT%H:%M:%SZ
+printf '%s\n' '--- INITIAL_BRIDGE_LOG_TAIL ---'
+tail -n 300 /data/scheiber-gx/bridge.log 2>&1
+printf '%s\n' '--- END_INITIAL_BRIDGE_LOG_TAIL ---'
+
+i=0
+while [ "$i" -le 40 ]; do
+    printf '=== SAMPLE index=%s epoch=%s utc=' "$i" "$(date +%s)"
+    date -u +%Y-%m-%dT%H:%M:%SZ
+
+    for p in Connected RemoteStartModeEnabled Start StatusCode Runtime State StarterVoltage StarterVoltageAlarm ErrorCode; do
+        dbq com.victronenergy.genset.scheiber "$p"
+    done
+    dbq com.victronenergy.genset.scheiber Alarms/StarterVoltage
+
+    for p in Enabled GensetService GensetServiceType GensetInstance State ManualStart ManualStartTimer RunningByCondition RunningByConditionCode Runtime; do
+        dbq com.victronenergy.generator.startstop1 "$p"
+    done
+
+    printf '%s\n' '--- STATUS_JSON ---'
+    cat /data/scheiber-gx/status.json 2>&1
+    printf '\n%s\n' '--- END_STATUS_JSON ---'
+
+    if [ "$i" -lt 40 ]; then sleep 15; fi
+    i=$((i + 1))
+done
+
+printf '%s\n' '--- FINAL_BRIDGE_LOG_TAIL ---'
+tail -n 500 /data/scheiber-gx/bridge.log 2>&1
+printf '%s\n' '--- END_FINAL_BRIDGE_LOG_TAIL ---'
+printf 'MONITOR_REMOTE_END='
+date -u +%Y-%m-%dT%H:%M:%SZ
+}
+
+spawn ssh -o StrictHostKeyChecking=accept-new -o ConnectTimeout=10 root@venus.local $remote_script
+expect {
+    -re "(?i)password:" {
+        send -- "$pw\r"
+        exp_continue
+    }
+    timeout {
+        puts stderr "ERROR: monitoring SSH session exceeded timeout"
+        exit 124
+    }
+    eof
+}
+
+catch wait result
+exit [lindex $result 3]

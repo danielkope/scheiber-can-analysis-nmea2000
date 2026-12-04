@@ -1,0 +1,17 @@
+{
+  "source_file": "scheiber_generator_20260902T193600Z.log",
+  "sha256": "7efc007371659b3020ed54967a5958aa2bf1c050d1562d5cbe87ba16d539bd52",
+  "size_bytes": 634295,
+  "frame_count": 13437,
+  "unique_can_ids": 38,
+  "interfaces": [
+    "can0"
+  ],
+  "start_epoch": 1788377748.316658,
+  "end_epoch": 1788378358.244628,
+  "start_utc": "2026-09-02T19:35:48.316658+00:00",
+  "end_utc": "2026-09-02T19:45:58.244628+00:00",
+  "duration_seconds": 609.92797,
+  "parse_errors": 0,
+  "can_id_format": "29-bit extended IDs inferred from 8-hex-digit identifiers"
+}
