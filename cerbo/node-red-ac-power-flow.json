@@ -197,5 +197,63 @@
     "x": 750,
     "y": 240,
     "wires": []
+  },
+  {
+    "id": "shore_power_event_in",
+    "type": "victron-input-custom",
+    "z": "scheiber_ac_power_tab",
+    "service": "com.victronenergy.genset.scheiber",
+    "path": "/Scheiber/ShorePower/Event",
+    "serviceObj": {
+      "service": "com.victronenergy.genset.scheiber",
+      "name": "Scheiber Genset & AC Panels"
+    },
+    "pathObj": {
+      "path": "/Scheiber/ShorePower/Event",
+      "type": "string",
+      "name": "Shore Power Event"
+    },
+    "name": "Shore Power Event",
+    "onlyChanges": false,
+    "roundValues": "disabled",
+    "x": 160,
+    "y": 440,
+    "wires": [
+      [
+        "shore_power_watch"
+      ]
+    ]
+  },
+  {
+    "id": "shore_power_watch",
+    "type": "function",
+    "z": "scheiber_ac_power_tab",
+    "name": "Shore Power Watch",
+    "func": "// Shore power watch.  The bridge publishes \"<time> LOST: ...\" when the House\n// selector is on SHORE but no shore voltage reaches the House bus for 60 s\n// (e.g. the marina cut the power), and \"<time> RESTORED: ...\" when it is back.\n// A value arriving right after a deploy/restart is the input node reporting\n// history, not a new event.\nconst STARTUP_IGNORE_SECONDS = 30;\nconst now = Date.now();\nlet started = context.get('started');\nif (started === undefined) {\n    started = now;\n    context.set('started', started);\n}\nconst text = msg.payload === null || msg.payload === undefined ? \"\" : String(msg.payload);\nconst last = context.get('last_event') || \"\";\ncontext.set('last_event', text);\nif (text === \"\" || text === last || now - started < STARTUP_IGNORE_SECONDS * 1000) {\n    return null;\n}\nif (text.includes(\" LOST:\")) {\n    node.status({ fill: \"red\", shape: \"dot\", text: \"Shore power LOST\" });\n    return {\n        type: 1,\n        title: \"Shore Power Lost\",\n        payload: \"Shore power selected but not arriving: \" + text,\n        event: \"SHORE_LOST\"\n    };\n}\nif (text.includes(\" RESTORED:\")) {\n    node.status({ fill: \"green\", shape: \"dot\", text: \"Shore power present\" });\n    return {\n        type: 2,\n        title: \"Shore Power Restored\",\n        payload: \"Shore power: \" + text,\n        event: \"SHORE_RESTORED\"\n    };\n}\nreturn null;\n",
+    "outputs": 1,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 480,
+    "y": 440,
+    "wires": [
+      [
+        "shore_power_notification"
+      ]
+    ]
+  },
+  {
+    "id": "shore_power_notification",
+    "type": "victron-inject",
+    "z": "scheiber_ac_power_tab",
+    "name": "Shore Power Notification",
+    "notificationType": 1,
+    "notificationTitle": "Shore Power",
+    "x": 760,
+    "y": 440,
+    "wires": [
+      []
+    ]
   }
 ]

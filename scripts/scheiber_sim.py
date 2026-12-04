@@ -177,6 +177,9 @@ class VirtualClock:
     def elapsed(self):
         return self.now - self.start
 
+    def sleep(self, seconds):
+        """The switch service paces RTR frames with short sleeps; no-op here."""
+
 
 B.time = VirtualClock()
 
@@ -354,6 +357,7 @@ class Generator(Node):
         self.starter_v = starter_v
         self.epoch = 0  # a new start/stop cancels the previous one's pending events
         self.running = False  # controller's intent: started and not stopped
+        self.last_state = None
         self.sim.every(1.5, self._charger_frame, start=0.05)
 
     def _later(self, dt, fn):
@@ -379,11 +383,17 @@ class Generator(Node):
         if self.house_on_generator:
             return self.engine_hz
         if self.sim.house is not None and self.sim.house.source == B.SOURCE_SHORE:
-            return 50.0
+            return 50.0 if self.sim.shore_present else 0.0
         return 0.0
 
     def _state(self, code):
+        self.last_state = code
         self.sim.put(B.GEN_STATE_ID, [code])
+
+    def resend_state(self):
+        """Node 0x0B88 re-sends its last state when shore power drops (field 2026-12-03/04)."""
+        if self.last_state is not None:
+            self.sim.put(B.GEN_STATE_ID, [self.last_state])
 
     def _send_freq(self):
         hz = self.observed_hz
@@ -690,6 +700,7 @@ class Simulation:
         self._last_source_sent = None
 
         self.bridge = None
+        self.shore_present = True  # shore power reaches the shore inlet
 
     # -- time / events -------------------------------------------------
 
@@ -795,6 +806,43 @@ class Simulation:
         self.bus.socket.rx.clear()
         return self.start_bridge()
 
+    def cerbo_reboot(self, manager_after=10.0):
+        """Clean Cerbo reboot: the bridge and dbus-generator restart; the
+        replacement manager forgets ManualStart."""
+        self.note("Cerbo reboot")
+        if self.manager is not None and self.manager.alive:
+            self.manager.disappear()
+        self.restart_bridge()
+        if self.manager is not None:
+            self.after(manager_after, self.manager.appear)
+
+    # -- shore power -------------------------------------------------------
+
+    def shore_lost(self):
+        """Shore power drops with the House on Shore.  Field signature
+        (2026-12-03/04): House-bus frequency 0 Hz at once; the panels re-send
+        their applied source at once, after ~6 s and ~16 s, and node 0x0B88
+        re-sends its last generator state with the later two."""
+        self.note("shore power LOST")
+        self.shore_present = False
+        if self.generator is not None:
+            self.generator._send_freq()
+        for dt, with_state in ((0.0, False), (6.0, True), (16.0, True)):
+            self.after(dt, lambda w=with_state: self._power_event_frames(w))
+
+    def _power_event_frames(self, with_state):
+        for panel in (self.house, self.ac):
+            if panel is not None:
+                panel._emit()
+        if with_state and self.generator is not None:
+            self.generator.resend_state()
+
+    def shore_back(self):
+        self.note("shore power BACK")
+        self.shore_present = True
+        if self.generator is not None:
+            self.generator._send_freq()
+
     def run(self, seconds):
         end = self.clock.elapsed + seconds
         while self.clock.elapsed < end - 1e-9:
@@ -824,6 +872,9 @@ class Simulation:
             "generator": b.actual_state,
             "shore_connected": b.shore_service["/Connected"],
             "victron_start": b.service["/Start"],
+            "shore_present": b.service["/Scheiber/ShorePower/Present"],
+            "shore_alarm": b.service["/Scheiber/ShorePower/Alarm"],
+            "shore_voltage": b.shore_service["/Ac/L1/Voltage"],
         }
         if self.charger is not None:
             v["charger_relay2"] = self.charger.relay2
@@ -884,6 +935,15 @@ class Simulation:
         bad = {k: (v.get(k), want) for k, want in fields.items() if v.get(k) != want}
         detail = ", ".join("{}={!r} (want {!r})".format(k, got, want) for k, (got, want) in bad.items())
         return self.check(label, not bad, detail)
+
+    def shore_events(self):
+        """LOST/RESTORED events the bridge(s) logged, in order."""
+        return [msg.split(":")[0].replace("SHORE POWER ", "")
+                for _t, msg in self.bridge_log if msg.startswith("SHORE POWER ")]
+
+    def seen(self, field):
+        """Every value the Victron-side view showed for `field`, in order."""
+        return [v[field] for _t, kind, v in self.timeline if kind == "state"]
 
     @property
     def passed(self):
@@ -1812,6 +1872,200 @@ def stale_deferred_stop_is_dropped(sim):
 # Runner / CLI
 # ----------------------------------------------------------------------
 
+# ----------------------------------------------------------------------
+# Field replays: bridge/manager logs 2026-12-03/04 (cerbo-logs/, UTC).
+# Bridge 5.10.4 was installed; its House-bus frequency lines are shore power.
+# Quiet gaps are shortened; outage and run durations are as logged.
+# ----------------------------------------------------------------------
+
+RUNNING_STATES = {"STARTING", "RUNNING", "RUNNING_SETTLED"}
+
+
+@scenario
+def field_20261203_shore_outages_generator_off(sim):
+    """2026-12-03 15:56-21:57: five shore outages and two clean Cerbo reboots (16:53 on
+    shore, 17:41 inside the 35-min outage), generator off.  5.10.4 confirmed RUNNING at
+    every shore return and adopted a Victron manual run at 16:53."""
+    sim.house.select("SHORE")
+    sim.manager.alive = True
+    sim.start_bridge()
+    sim.generator.report_off()
+    sim.run(40.0)
+    for down, gap in ((5 * 60 + 9, 6 * 60 + 27), (4 * 60 + 23, 5 * 60)):  # 15:56, 16:07
+        sim.shore_lost()
+        sim.run(down)
+        sim.shore_back()
+        sim.run(gap)
+    sim.cerbo_reboot()  # 16:53:20, shore present
+    sim.run(5 * 60)
+    sim.check("16:53 reboot on shore: no Victron manual run", sim.manager.manual == 0)
+    sim.shore_lost()  # 17:23:05
+    sim.run(18 * 60 + 11)
+    sim.cerbo_reboot()  # 17:41:16, inside the outage
+    sim.run(17 * 60 + 9)
+    sim.shore_back()  # 17:58:25
+    sim.run(5 * 60)
+    sim.shore_lost()  # 21:42:49
+    sim.run(2 * 60 + 27)
+    sim.shore_back()  # 21:45:16
+    sim.run(60.0)
+    sim.ac.select("SHORE")  # 21:56:56
+    sim.run(60.0)
+    states = set(sim.seen("generator"))
+    sim.check("Generator never shown starting or running", not states & RUNNING_STATES, str(sorted(states)))
+    sim.check("Victron never asked for a run", 1 not in sim.seen("victron_start"))
+    sim.check("No Victron manual run", sim.manager.manual == 0)
+    sim.expect("Ends on Shore, generator off", source=3, generator="OFF_IDLE", victron_start=0)
+    sim.check("No CAN command sent", sim.generator_commands() == [], str(sim.generator_commands()))
+    # Four outages over 60 s; the 17:41 reboot inside the long one reports it
+    # again from the new bridge.
+    sim.check("Shore loss reported for every outage",
+              sim.shore_events() == ["LOST", "RESTORED", "LOST", "RESTORED", "LOST", "LOST",
+                                     "RESTORED", "LOST", "RESTORED"], str(sim.shore_events()))
+    sim.expect("Shore present again", shore_present=1, shore_alarm=0)
+
+
+def _field_panel_run(sim, label, start_states, run_for, stop_states):
+    """A run started and stopped at the Scheiber panel, with the logged state timing."""
+    gen = sim.generator
+    t0 = sim.t
+    sim.note("{}: START pressed on the Scheiber panel".format(label))
+    sim.put(B.GEN_CONTROL_ID, B.GEN_START)
+    gen.epoch += 1
+    gen.running = True
+    for dt, code in start_states:
+        sim.at(t0 + dt, lambda c=code: gen._state(c))
+    sim.at(t0 + 9.0, lambda: gen._engine(50.0))
+    sim.run(40.0)
+    sim.expect("{}: settled running, Victron run, source Shore".format(label),
+               generator="RUNNING_SETTLED", victron_start=1, source=3)
+    sim.check("{}: adopted as a Victron manual run".format(label), sim.manager.manual == 1)
+    sim.run(run_for - 40.0)
+    t1 = sim.t
+    sim.note("{}: STOP pressed on the Scheiber panel".format(label))
+    sim.put(B.GEN_CONTROL_ID, B.GEN_STOP)
+    gen.epoch += 1
+    gen.running = False
+    for dt, code in stop_states:
+        sim.at(t1 + dt, lambda c=code: gen._state(c))
+    sim.at(t1 + 2.3, lambda: gen._engine(0.0))
+    sim.run(5.0)
+    sim.check("{}: Victron manual run ended".format(label), sim.manager.manual == 0)
+    sim.run(60.0)
+    sim.expect("{}: settled off".format(label), generator="OFF_IDLE", victron_start=0)
+
+
+@scenario
+def field_20261204_panel_runs_house_on_shore(sim):
+    """2026-12-04 09:44-14:55: a 1-s shore blip, two short runs started and stopped at the
+    Scheiber panel with the House on Shore (09:44:40-10:00:33, 13:00:54-13:09:07), a
+    2.5-min shore outage, then the A/C line back on shore."""
+    sim.house.select("SHORE")
+    sim.manager.alive = True
+    sim.start_bridge()
+    sim.generator.report_off()
+    sim.run(40.0)
+    sim.shore_lost()  # 09:44:23
+    sim.run(1.0)
+    sim.shore_back()  # 09:44:24
+    sim.run(16.0)
+    _field_panel_run(sim, "run 1",
+                     start_states=((0, 0x02), (1, 0x03), (3, 0x02), (21, 0x03), (30, 0x01)),
+                     run_for=14 * 60 + 53, stop_states=((0, 0x05), (1, 0x04), (60, 0x00)))
+    sim.run(5 * 60)
+    _field_panel_run(sim, "run 2",
+                     start_states=((0, 0x02), (1, 0x03), (2, 0x02), (13, 0x03), (30, 0x01)),
+                     run_for=7 * 60 + 13, stop_states=((0, 0x05), (0, 0x04), (60, 0x00)))
+    sim.run(5 * 60)
+    sim.shore_lost()  # 13:42:56
+    sim.run(2 * 60 + 29)
+    sim.shore_back()  # 13:45:25
+    sim.run(60.0)
+    sim.ac.select("SHORE")  # 14:54:51
+    sim.run(60.0)
+    sim.expect("Ends on Shore, generator off", source=3, generator="OFF_IDLE", victron_start=0)
+    sim.check("No Victron manual run left", sim.manager.manual == 0)
+    sim.check("Bridge sent no CAN command (both runs were the panel's)",
+              sim.generator_commands() == [], str(sim.generator_commands()))
+    sim.check("1-s blip ignored, 2.5-min outage reported",
+              sim.shore_events() == ["LOST", "RESTORED"], str(sim.shore_events()))
+
+
+@scenario
+def shore_power_lost_and_restored(sim):
+    """House on Shore, the marina cuts the power: LOST after 60 s, 0 V on the shore meter, RESTORED 10 s after it is back."""
+    sim.house.select("SHORE")
+    sim.start_bridge()
+    sim.generator.report_off()
+    sim.run(30.0)
+    sim.expect("Shore present", shore_present=1, shore_alarm=0, shore_voltage=235.0)
+    sim.shore_lost()
+    sim.run(55.0)
+    sim.check("Not reported within 55 s", sim.shore_events() == [], str(sim.shore_events()))
+    sim.expect("Meter shows 0 V at once, selection stays Shore", shore_voltage=0.0, source=3)
+    sim.run(10.0)
+    sim.expect("Lost after 60 s", shore_present=0, shore_alarm=2, source=3)
+    sim.check("One LOST event", sim.shore_events() == ["LOST"], str(sim.shore_events()))
+    sim.run(20 * 60.0)
+    sim.check("Not repeated during the outage", sim.shore_events() == ["LOST"], str(sim.shore_events()))
+    sim.shore_back()
+    sim.run(5.0)
+    sim.expect("Still lost 5 s after it returns", shore_present=0, shore_alarm=2)
+    sim.run(10.0)
+    sim.expect("Restored after 10 s", shore_present=1, shore_alarm=0, shore_voltage=235.0)
+    sim.check("LOST then RESTORED", sim.shore_events() == ["LOST", "RESTORED"], str(sim.shore_events()))
+    sim.expect("Generator never involved", generator="OFF_IDLE", victron_start=0)
+
+
+@scenario
+def shore_blip_is_not_an_outage(sim):
+    """A 1-s shore drop (field 2026-12-04 09:44:23) and a 50-s one: no warning."""
+    sim.house.select("SHORE")
+    sim.start_bridge()
+    sim.generator.report_off()
+    sim.run(30.0)
+    for down in (1.0, 50.0):
+        sim.shore_lost()
+        sim.run(down)
+        sim.shore_back()
+        sim.run(30.0)
+    sim.check("No shore event", sim.shore_events() == [], str(sim.shore_events()))
+    sim.expect("Shore present", shore_present=1, shore_alarm=0)
+
+
+@scenario
+def shore_lost_then_house_moved_to_generator(sim):
+    """Shore lost, the crew switches the House to Generator: the alarm clears, no RESTORED."""
+    sim.house.select("SHORE")
+    sim.start_bridge()
+    sim.generator.report_off()
+    sim.run(30.0)
+    sim.shore_lost()
+    sim.run(70.0)
+    sim.expect("Lost", shore_present=0, shore_alarm=2)
+    sim.house.select("GENERATOR")
+    sim.run(5.0)
+    sim.expect("Not measurable off Shore: alarm cleared", shore_present=None, shore_alarm=0)
+    sim.house.select("SHORE")
+    sim.run(70.0)
+    sim.expect("Back on Shore, still no voltage: lost again", shore_present=0, shore_alarm=2)
+    sim.check("LOST, LOST (no RESTORED)", sim.shore_events() == ["LOST", "LOST"], str(sim.shore_events()))
+
+
+@scenario
+def bridge_restart_during_shore_outage(sim):
+    """The bridge (re)starts while the marina power is off: LOST 60 s after start."""
+    sim.house.select("SHORE")
+    sim.shore_present = False
+    sim.start_bridge()
+    sim.generator.report_off()
+    sim.run(50.0)
+    sim.check("Not yet reported", sim.shore_events() == [], str(sim.shore_events()))
+    sim.run(20.0)
+    sim.expect("Lost", shore_present=0, shore_alarm=2, shore_voltage=0.0, source=3)
+    sim.check("One LOST event", sim.shore_events() == ["LOST"], str(sim.shore_events()))
+
+
 _MANAGER = {"with_manager": True}
 SIM_OPTIONS = {
     "capture_replay": {"with_panels": False, "with_generator": False},
@@ -1837,6 +2091,8 @@ SIM_OPTIONS = {
     "slow_auto_reclaim_after_manager_restart": _MANAGER,
     "manager_flaps_during_startup_guard": _MANAGER,
     "stale_deferred_stop_is_dropped": _MANAGER,
+    "field_20261203_shore_outages_generator_off": _MANAGER,
+    "field_20261204_panel_runs_house_on_shore": _MANAGER,
 }
 
 

@@ -3,7 +3,7 @@
 """
 Scheiber CAN <-> Victron connected-genset bridge
 
-Version 5.12.2
+Version 5.12.3
 
 Design rules:
   * /Start is COMMAND state owned by Victron's generator manager.
@@ -50,6 +50,10 @@ Design rules:
     is sent.  Not seen: a stale manual run is cleared (/ManualStart=0, no
     START, no STOP); an automatic condition gets its START then (5.12.1).
   * bridge.log is capped at 25 MB plus three older files (5.12.2).
+  * With the House on SHORE, the House-bus AC shows whether shore voltage
+    really arrives: no voltage for 60 s publishes a LOST event and alarm
+    (/Scheiber/ShorePower/*), and the shore meter shows the measured
+    voltage instead of the panel's fixed 230 V (5.12.3).
   * A House selector left on GENERATOR is published as the active Generator
     input only while the generator is confirmed RUNNING/RUNNING_SETTLED (or,
     during the startup resync window, while its state is still UNKNOWN).
@@ -122,7 +126,7 @@ SERVICE_NAME = "com.victronenergy.genset.scheiber"
 DEVICE_INSTANCE = 40
 PRODUCT_ID = 0xFFFF
 PRODUCT_NAME = "Scheiber Generator"
-BRIDGE_VERSION = "5.12.2"
+BRIDGE_VERSION = "5.12.3"
 
 # Synthetic, receive-only AC-system service used to describe the vessel's
 # physical House source selector to Venus OS.  Venus otherwise sees the Shore
@@ -332,6 +336,18 @@ STARTUP_RESYNC_SECONDS = 30.0
 STARTUP_CHARGER_AC_MIN = 170.0
 STARTUP_CHARGER_AC_MAX = 300.0
 STARTUP_CHARGER_AC_CONFIRM_SAMPLES = 2
+# Shore power presence (5.12.3).  The House selector on SHORE only says shore
+# is *selected*; the House panel's status frame carries a fixed 230 V.  The
+# House-bus charger (0x00501020 AC every ~1.5 s, 0x005A1020 Hz on change)
+# measures whether shore voltage really arrives: on 2026-11-07 and at six
+# outages on 2026-12-03/04 it dropped to 0 while the selector stayed on SHORE.
+SHORE_PRESENT_AC_MIN = 170.0
+SHORE_ABSENT_AC_MAX = 20.0
+SHORE_ABSENT_HZ_MAX = 5.0
+# A 1-s blip is no outage: report LOST after 60 s without shore voltage, and
+# RESTORED after 10 s with it back.
+SHORE_LOST_CONFIRM_SECONDS = 60.0
+SHORE_RESTORED_CONFIRM_SECONDS = 10.0
 # After clearing a stale manual run, the manager's /Start=0 is expected within
 # this time.  /Start still 1 afterwards means an automatic condition wants the
 # run too.
@@ -537,6 +553,13 @@ class Bridge:
         self.startup_charger_ac_samples = 0
         # Selector value for which House-bus AC was last logged as ignored.
         self._house_bus_ac_ignored_for = -1  # -1: nothing logged yet
+        # Shore power presence measured on the House bus (House on SHORE).
+        self.shore_evidence = None  # True/False: latest House-bus reading
+        self.shore_evidence_since = None
+        self.shore_evidence_why = ""
+        self.shore_power_present = None  # confirmed; None: not measurable
+        self.shore_lost_at = None
+        self.shore_ac_voltage = None
         self.startup_running_adoption_pending = False
         # Startup START hold (5.12.1): a run Victron already wanted when this
         # bridge started is not turned into a CAN START before the physical
@@ -729,6 +752,8 @@ class Bridge:
             "house_panel_voltage_v": self.last_house_panel_voltage,
             "startup_resync_active": self.startup_resync_active,
             "startup_charger_ac_samples": self.startup_charger_ac_samples,
+            "shore_power_present": self.shore_power_present,
+            "shore_ac_voltage_v": self.shore_ac_voltage,
             "last_scheiber_state_code": self.last_state_code,
             "pending": self.pending,
             "pending_origin": self.pending_origin,
@@ -847,6 +872,13 @@ class Bridge:
         self.service.add_path("/Scheiber/AcModuleFrequency", None)
         self.service.add_path("/Scheiber/GeneratorChargerCurrent", None)
         self.service.add_path("/Scheiber/GeneratorChargerAcVoltage", None)
+        # Shore power really present while the House selector is on SHORE
+        # (1/0; empty when not measurable), its House-bus voltage, an alarm
+        # level (0 ok, 2 lost) and the last "<time> LOST/RESTORED: ..." event.
+        self.service.add_path("/Scheiber/ShorePower/Present", None)
+        self.service.add_path("/Scheiber/ShorePower/Voltage", None)
+        self.service.add_path("/Scheiber/ShorePower/Alarm", 0)
+        self.service.add_path("/Scheiber/ShorePower/Event", "")
         self.service.add_path("/Scheiber/AcPanelAppliedSource", None)
         self.service.add_path("/Scheiber/AcPanelAppliedSourceText", None)
         self.service.add_path("/Scheiber/HousePanelAppliedSource", None)
@@ -1485,6 +1517,81 @@ class Bridge:
             "selector is {}".format(what, SOURCE_NAMES.get(selector, "UNKNOWN"))
         )
 
+    def note_shore_evidence(self, present, why, voltage=None):
+        """A House-bus reading while the House selector is on SHORE."""
+        if self.house_panel_applied_source != SOURCE_SHORE:
+            return
+        if voltage is not None:
+            self.shore_ac_voltage = round(voltage, 1)
+            if self.service:
+                self.service["/Scheiber/ShorePower/Voltage"] = self.shore_ac_voltage
+        if present is None or present == self.shore_evidence:
+            return
+        self.shore_evidence = present
+        self.shore_evidence_since = time.monotonic()
+        self.shore_evidence_why = why
+
+    def reset_shore_detection(self):
+        """House selector changed: earlier House-bus readings belong to another source."""
+        if self.shore_power_present is False:
+            self.log("Shore power watch ended: House selector left SHORE")
+        self.shore_evidence = None
+        self.shore_evidence_since = None
+        self.shore_evidence_why = ""
+        self.shore_power_present = None
+        self.shore_lost_at = None
+        self.shore_ac_voltage = None
+        if self.service:
+            self.service["/Scheiber/ShorePower/Present"] = None
+            self.service["/Scheiber/ShorePower/Voltage"] = None
+            self.service["/Scheiber/ShorePower/Alarm"] = 0
+
+    def shore_event(self, text):
+        stamped = "{} {}".format(datetime.now().strftime("%Y-%m-%d %H:%M:%S"), text)
+        self.log("SHORE POWER " + text)
+        if self.service:
+            self.service["/Scheiber/ShorePower/Event"] = stamped
+
+    def update_shore_presence(self, now=None):
+        """Confirm shore power lost/restored from the House-bus readings."""
+        if self.house_panel_applied_source != SOURCE_SHORE or self.shore_evidence is None:
+            return
+        now = time.monotonic() if now is None else now
+        held = now - self.shore_evidence_since
+        if (
+            self.shore_evidence is False
+            and self.shore_power_present is not False
+            and held >= SHORE_LOST_CONFIRM_SECONDS
+        ):
+            self.shore_power_present = False
+            self.shore_lost_at = self.shore_evidence_since
+            self.shore_event(
+                "LOST: House selector on SHORE but no shore voltage on the "
+                "House bus for {:.0f} s ({})".format(held, self.shore_evidence_why)
+            )
+            if self.service:
+                self.service["/Scheiber/ShorePower/Alarm"] = 2
+        elif self.shore_evidence is True and self.shore_power_present is None:
+            self.shore_power_present = True
+            self.log("Shore power present on the House bus ({})".format(self.shore_evidence_why))
+        elif (
+            self.shore_evidence is True
+            and self.shore_power_present is False
+            and held >= SHORE_RESTORED_CONFIRM_SECONDS
+        ):
+            self.shore_power_present = True
+            lost_for = now - self.shore_lost_at if self.shore_lost_at is not None else 0.0
+            self.shore_lost_at = None
+            self.shore_event(
+                "RESTORED: shore voltage back on the House bus ({}) after "
+                "{:.0f} min".format(self.shore_evidence_why, lost_for / 60.0)
+            )
+            if self.service:
+                self.service["/Scheiber/ShorePower/Alarm"] = 0
+        if self.service:
+            present = self.shore_power_present
+            self.service["/Scheiber/ShorePower/Present"] = None if present is None else int(present)
+
     def generator_feeding_house(self):
         """True when a GENERATOR House selection is really powered."""
         if self.actual_state in GENERATOR_FEEDING_STATES:
@@ -1685,6 +1792,15 @@ class Bridge:
 
         voltage = None
         if (
+            self.house_panel_applied_source == SOURCE_SHORE
+            and self.shore_ac_voltage is not None
+            and self.gen_charger_ac_last_update is not None
+            and now - self.gen_charger_ac_last_update <= FAST_TELEMETRY_STALE_SECONDS
+        ):
+            # Measured on the House bus (0 V when the marina cuts power); the
+            # panel's status-frame "voltage" below is a fixed 230 V.
+            voltage = float(self.shore_ac_voltage)
+        elif (
             self.house_panel_applied_source == SOURCE_SHORE
             and self.last_house_panel_voltage is not None
             and self.house_panel_last_update is not None
@@ -3088,6 +3204,8 @@ class Bridge:
                 previous = self.house_panel_applied_source
                 self.house_panel_applied_source = source
                 self.applied_source_unanswered_queries = 0
+                if source != previous:
+                    self.reset_shore_detection()
                 if source != SOURCE_GENERATOR:
                     if self.running_candidate_since is not None:
                         self.log(
@@ -3281,6 +3399,15 @@ class Bridge:
                     self.last_generator_charger_ac_voltage = None
                     self.service["/Scheiber/GeneratorChargerAcVoltage"] = None
 
+                if SHORE_PRESENT_AC_MIN <= charger_ac_voltage <= 300.0:
+                    self.note_shore_evidence(
+                        True, "charger AC {:.0f} V".format(charger_ac_voltage), charger_ac_voltage
+                    )
+                elif 0.0 <= charger_ac_voltage < SHORE_ABSENT_AC_MAX:
+                    self.note_shore_evidence(
+                        False, "charger AC {:.0f} V".format(charger_ac_voltage), charger_ac_voltage
+                    )
+
                 if self.startup_resync_active:
                     if (
                         STARTUP_CHARGER_AC_MIN
@@ -3427,6 +3554,11 @@ class Bridge:
             self.service["/Ac/L1/Frequency"] = frequency
 
             self.log("RX generator frequency {:.1f} Hz".format(frequency))
+
+            if RUNNING_FREQ_MIN <= frequency <= RUNNING_FREQ_MAX:
+                self.note_shore_evidence(True, "House-bus {:.1f} Hz".format(frequency))
+            elif frequency < SHORE_ABSENT_HZ_MAX:
+                self.note_shore_evidence(False, "House-bus {:.1f} Hz".format(frequency))
 
             if (
                 RUNNING_FREQ_MIN <= frequency <= RUNNING_FREQ_MAX
@@ -3637,6 +3769,7 @@ class Bridge:
 
         # Re-evaluate preferred/fallback generator AC voltage freshness.
         self.update_genset_ac_voltage_publication()
+        self.update_shore_presence(now)
         self.update_shore_power_publication()
         self.update_mastervolt_inverter_publication()
         # update_ac_sources() also refreshes the acsystem publication.  It runs

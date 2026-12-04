@@ -211,7 +211,11 @@ class SimGLib:
         self.sim = sim
 
     def timeout_add(self, ms, fn, *args):
+        generation = self.sim.generation  # timers die with the service instance
+
         def fire():
+            if self.sim.generation != generation:
+                return
             if fn(*args):
                 self.sim.after(ms / 1000.0, fire)
         self.sim.after(ms / 1000.0, fire)
@@ -229,6 +233,11 @@ class SimGLib:
         pass
 
 
+class _SimSocket:
+    def close(self):
+        pass
+
+
 class BilgeSimulation:
     def __init__(self, reverse_dbus_order=False):
         self.clock = SW.time
@@ -241,6 +250,7 @@ class BilgeSimulation:
         self.log = []
         self.reverse_dbus_order = reverse_dbus_order
         self.exit_requested = False
+        self.generation = 0
         SW.GLib = SimGLib(self)
 
         sim = self
@@ -250,7 +260,9 @@ class BilgeSimulation:
                 sim.log.append((sim.t, message))
 
             def connect_can(self):
-                self.can_socket = None
+                # A stand-in socket, so the startup RTR state sync runs; frames
+                # go through send_can below and the panel answers them.
+                self.can_socket = _SimSocket()
 
             def send_can(self, can_id, data=b"", remote=False, dlc=None):
                 if can_id == SW.SWITCH_EVENT_ID:
@@ -264,6 +276,7 @@ class BilgeSimulation:
             def save_settings(self):
                 pass
 
+        self._service_class = SimSwitch
         self.service = SimSwitch()
         self.flow = FlowRunner()
         self.watched = sorted({
@@ -295,6 +308,14 @@ class BilgeSimulation:
 
     def note(self, text):
         self.timeline.append((self.t, "event", text))
+
+    def restart_service(self):
+        """Switch service restart (deploy, Cerbo reboot): a fresh instance that
+        knows nothing about how long a bilge has been out of AUTO."""
+        self.note("switch service restart")
+        self.generation += 1
+        self.service = self._service_class()
+        self.published = {}
 
     def run(self, seconds):
         end = self.clock.elapsed + seconds
@@ -676,6 +697,100 @@ def malformed_frames_do_not_confirm_state(sim):
     port_keys = [k for k in sim.panel.key_presses if k[1] in OUTPUTS["port"]]
     sim.check("No key pressed for port", port_keys == [], str(sim.panel.key_presses))
     sim.expect_modes("Port still AUTO", port="AUTO")
+
+
+# ----------------------------------------------------------------------
+# Field replays: switch.log 2026-12-03 (cerbo-logs/, UTC), switch service
+# 0.1.1 installed (no watchdog).  Panel output and pump-feedback frames are
+# replayed as logged; quiet gaps are shortened.
+# ----------------------------------------------------------------------
+
+def _replay(sim, steps):
+    """steps: (seconds from now, action, args...); actions: out {n: on}, run side on, restart."""
+    t0 = sim.t
+
+    def outputs(changes):
+        for number, on in changes.items():
+            sim.panel.outputs[number] = on
+        for can_id in sorted({P.OUTPUT_BY_NUMBER[n].state_can_id for n in changes}):
+            sim.panel.state_frame(can_id)
+
+    def pump(side, on):
+        sim.panel.running[side] = on
+        sim.panel.send_running()
+
+    for dt, action, *args in steps:
+        if action == "out":
+            sim.at(t0 + dt, lambda a=args[0]: outputs(a))
+        elif action == "run":
+            sim.at(t0 + dt, lambda a=args: pump(*a))
+        elif action == "restart":
+            sim.at(t0 + dt, sim.restart_service)
+        else:
+            raise ValueError(action)
+
+
+@scenario
+def field_20261203_panel_power_on_with_pump_test(sim):
+    """15:40:18-27: after 9 days with every output OFF, the panel comes on: starboard AUTO,
+    port AUTO, a 1-s starboard MANUAL test (pump runs), OFF, AUTO again.  Here the service
+    starts just before (both OFF, 2-min grace): nothing to restore, no alarm."""
+    _start(sim)
+    _replay(sim, [
+        (15, "out", {8: True}),
+        (16, "out", {6: True}),
+        (22, "out", {9: True}), (22, "run", "starboard", True),
+        (23, "out", {8: False}), (23.4, "out", {9: False}), (23.4, "run", "starboard", False),
+        (24, "out", {8: True}),
+    ])
+    sim.run(5 * MIN)
+    sim.expect_modes("Both AUTO as the user left them", port="AUTO", starboard="AUTO")
+    sim.check("Watchdog pressed no key", sim.panel.key_presses == [], str(sim.panel.key_presses))
+    for side in ("port", "starboard"):
+        sim.expect_events("{}: no notification".format(side), side, [])
+
+
+@scenario
+def field_20261203_port_off_then_cerbo_restart(sim):
+    """16:33-16:55: port AUTO pumping every few minutes, then AUTO -> MANUAL -> OFF at
+    16:52:01-03 (pump stops) and a Cerbo restart 81 s later.  0.1.1 left port OFF until
+    17:20:56 (29 min); 0.2.x finds it OFF at the restart and restores AUTO after 2 min."""
+    _start(sim, port="AUTO", starboard="AUTO")
+    _replay(sim, [
+        (0, "run", "port", True), (22, "run", "port", False),          # 16:33:31
+        (649, "run", "port", True), (685, "run", "port", False),       # 16:44:20
+        (1101, "run", "port", True),                                   # 16:51:52
+        (1110, "out", {7: True}),                                      # 16:52:01 MANUAL
+        (1112, "out", {6: False, 7: False}), (1112, "run", "port", False),  # 16:52:03 OFF
+        (1193, "restart"),                                             # 16:53:24
+    ])
+    sim.run(1193 + 90)
+    sim.expect_modes("Port still OFF 90 s after the restart", port="OFF", starboard="AUTO")
+    sim.run(60)
+    sim.expect_modes("Port AUTO 2.5 min after the restart", port="AUTO", starboard="AUTO")
+    sim.expect_events("port: returned-to-AUTO notification, no anomaly", "port", ["AUTO_RESTORED"])
+    sim.expect_events("starboard: untouched", "starboard", [])
+    port_keys = [k for k in sim.panel.key_presses if k[1] in OUTPUTS["port"]]
+    sim.check("One key press for port", len(port_keys) == 1, str(sim.panel.key_presses))
+
+
+@scenario
+def field_20261203_port_off_late_evening(sim):
+    """22:24-23:30: port AUTO pumps, then at 22:49:16-17 MANUAL (pump runs 1 s) and OFF, with
+    the AUTO bit dropping one frame before the MANUAL bit.  0.1.1 left it OFF for 41 min
+    (someone selected AUTO at 23:30:23); 0.2.x restores AUTO after 30 min, at 23:19:17."""
+    _start(sim, port="AUTO", starboard="AUTO")
+    _replay(sim, [
+        (0, "run", "port", True), (24, "run", "port", False),          # 22:24:53
+        (1463, "out", {7: True}), (1463, "run", "port", True),         # 22:49:16
+        (1464, "out", {6: False}), (1464.2, "run", "port", False),     # 22:49:17
+        (1464.4, "out", {7: False}),
+    ])
+    sim.run(1464.4 + 29 * MIN)
+    sim.expect_modes("Port still OFF after 29 min", port="OFF", starboard="AUTO")
+    sim.run(2 * MIN)
+    sim.expect_modes("Port AUTO after 30 min (field: 41 min, by hand)", port="AUTO", starboard="AUTO")
+    sim.expect_events("port: returned-to-AUTO notification, no anomaly", "port", ["AUTO_RESTORED"])
 
 
 def run_scenario(name, reverse_dbus_order=False):
