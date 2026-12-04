@@ -29,15 +29,15 @@ persistent app /data/scheiber-gx
 Bridge:
 
 ```text
-version 5.10.4
+version 5.11.0
 canonical source cerbo/bridge.py
 D-Bus service com.victronenergy.genset.scheiber
 Victron manager com.victronenergy.generator.startstop1
-SHA-256 d7dd3ef2486e084ff66f2e610ca50b32c0a9b181dcf808b115be235cfb6973d6
+SHA-256 baa1c3aed2d8595fd2907d21e843e3056276b106046e3dd7d4c182298df7dd98
 field-tested v5.4.1 source SHA-256 b7acb294467147a50166ac1468fe64de37c8a0facca920f3d0e8f2f89ee5a5c1
 ```
 
-Version 5.10.4 publishes the corrected vessel capacities of 600 L fresh water and 520 L for each diesel tank and the corrected Scheiber house-battery temperature. The repository stores the complete production Python source directly; there is no encoded source, assembler, or install-time source patching.
+Version 5.11.0 hardens House AC source detection: it re-queries the edge-triggered applied-source frames (every 5 s while unknown, then every 60 s), ignores remote requests and out-of-range values, publishes Generator as the active input only while the generator is confirmed RUNNING/RUNNING_SETTLED (or still UNKNOWN during the 30 s startup resync window), treats 0 Hz on the House-bus generator frequency as stop evidence only while the House selector is on Generator, and logs unexpected exceptions instead of silently stopping CAN processing or the timer. `scripts/scheiber_sim.py` replays these cases against the real bridge. Version 5.10.4 published the corrected vessel capacities of 600 L fresh water and 520 L for each diesel tank and the corrected Scheiber house-battery temperature. The repository stores the complete production Python source directly; there is no encoded source, assembler, or install-time source patching.
 
 Installation and debugging are in `docs/CERBO_GX_INTEGRATION.md`; the installer is `cerbo/install.sh`. Fresh installation and update both use that same direct-from-repository installer.
 

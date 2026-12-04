@@ -5,7 +5,7 @@ import unittest
 
 
 EXPECTED_SHA256 = (
-    "d7dd3ef2486e084ff66f2e610ca50b32c0a9b181dcf808b115be235cfb6973d6"
+    "baa1c3aed2d8595fd2907d21e843e3056276b106046e3dd7d4c182298df7dd98"
 )
 
 
@@ -30,7 +30,7 @@ class TestCerboBridgeSource(unittest.TestCase):
     def test_canonical_source_version(self):
         source_path = Path(__file__).resolve().parent.parent / "cerbo" / "bridge.py"
         content = source_path.read_text(encoding="utf-8")
-        self.assertIn('BRIDGE_VERSION = "5.10.4"', content)
+        self.assertIn('BRIDGE_VERSION = "5.11.0"', content)
 
     def test_vessel_tank_capacities(self):
         source_path = Path(__file__).resolve().parent.parent / "cerbo" / "bridge.py"
@@ -55,7 +55,8 @@ class TestCerboBridgeSource(unittest.TestCase):
         self.assertIn('soc=None', content)
         self.assertNotIn('soc = float(raw_soc)', content)
         self.assertIn('update_smart_starter_battery_alarm', content)
-        self.assertIn('def request_applied_source_state(self):', content)
+        self.assertIn('def request_applied_source_state(self, verbose=True):', content)
+        self.assertIn('def maybe_requery_applied_source(self, now):', content)
         self.assertIn('can_id | CAN_EFF_FLAG | CAN_RTR_FLAG', content)
         self.assertIn('def setup_acsystem_service(self):', content)
         self.assertIn('AC_SYSTEM_SERVICE_NAME = "com.victronenergy.acsystem.scheiber_house"', content)
@@ -129,7 +130,7 @@ class TestCerboBridgeSource(unittest.TestCase):
         self.assertIn('fetch_file "gui-rssystem-selector.patch"', installer)
         self.assertIn("AcInputWidget.qml.pre-scheiber", run_script)
 
-    def test_house_charger_flow_is_generator_interlocked(self):
+    def test_house_charger_flow_is_source_interlocked(self):
         cerbo_dir = Path(__file__).resolve().parent.parent / "cerbo"
         flow = json.loads(
             (cerbo_dir / "node-red-house-charger-flow.json").read_text(
@@ -140,7 +141,14 @@ class TestCerboBridgeSource(unittest.TestCase):
         controller = next(node for node in flow if node["id"] == "95e4c21e3bf0f8a4")
         self.assertEqual(source["service"], "com.victronenergy.system/0")
         self.assertEqual(source["path"], "/Ac/ActiveIn/Source")
-        self.assertIn("Number(msg.genSource) === 2", controller["func"])
+        self.assertIn("generatorApplied = activeSource === 2", controller["func"])
+        self.assertIn(
+            "const cycleActive = generatorApplied === 1 && autoCycleActive === 1",
+            controller["func"],
+        )
+        # Manual override hands GX Relay 2 to the user: no message is emitted.
+        self.assertIn("if (manualOverride === 1) {", controller["func"])
+        self.assertIn("return null;", controller["func"])
         self.assertIn("autoCycleActive", controller["func"])
         self.assertIn("soc >= 92", controller["func"])
         self.assertNotIn("HousePanelAppliedSource", controller["func"])

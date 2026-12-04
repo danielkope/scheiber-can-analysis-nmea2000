@@ -88,7 +88,7 @@ The integration exposes physical AC hardware as native Victron D-Bus device serv
    * `/Ac/NumberOfAcInputs`: `2`
    * `/Ac/In/1/Type`: `3` (Shore)
    * `/Ac/In/2/Type`: `2` (Generator)
-   * `/Ac/ActiveIn/ActiveInput`: `0` (Shore), `1` (Generator), or `240` (neither external input)
+   * `/Ac/ActiveIn/ActiveInput`: `0` (Shore), `1` (Generator), or `240` (neither external input). A House selector left on Generator counts as `1` only while the generator is confirmed `RUNNING`/`RUNNING_SETTLED` (or still `UNKNOWN` during the 30 s startup resync window); the raw selector position stays visible at `/Scheiber/HousePanelSelectorSource`; while the source is still unknown after a restart the bridge re-queries the panel every 5 s.
    * `/Ac/In/1/L1/V` and `/Ac/In/2/L1/V`: measured House-bus voltage on the active external input
    * `/Scheiber/HousePanel*` and `/Scheiber/AcPanel*`: both selectors' receive-only source and voltage diagnostics
 4. **`com.victronenergy.inverter.ttyS7`** (Phoenix 12V 375VA &bull; Starlink Inverter &bull; DeviceInstance 279):

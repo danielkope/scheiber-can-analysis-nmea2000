@@ -7,3 +7,6 @@ docs/*.pdf
 docs/*.docx
 *.tmp
 .DS_Store
+
+# Local SSH password used by monitoring scripts; never commit
+ssh.pass

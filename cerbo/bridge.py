@@ -3,7 +3,7 @@
 """
 Scheiber CAN <-> Victron connected-genset bridge
 
-Version 5.10.4
+Version 5.11.0
 
 Design rules:
   * /Start is COMMAND state owned by Victron's generator manager.
@@ -33,7 +33,16 @@ Design rules:
     when this bridge process starts.
   * Scheiber AC/House applied-source flags are receive-only diagnostics and
     are used to gate generator-voltage publication. No AC-panel CAN commands
-    are transmitted.
+    are transmitted. Because the panels only send them on a selector change,
+    the bridge re-queries them with a payload-free RTR every 5 s while the
+    House source is unknown and every 60 s afterwards. Remote requests from
+    other nodes and out-of-range values are never decoded as a source.
+  * The generator frequency 0x005A1020 is measured on the House bus, so 0 Hz
+    confirms STOPPED only while the House selector is on GENERATOR; otherwise
+    the generator state frames decide (STOPPING, then OFF_IDLE).
+  * A House selector left on GENERATOR is published as the active Generator
+    input only while the generator is confirmed RUNNING/RUNNING_SETTLED (or,
+    during the startup resync window, while its state is still UNKNOWN).
   * Victron AC-input configuration is NOT rewritten by this bridge. Configure
     AC input 1 = Shore power and AC input 2 = Generator in Venus OS.
   * A receive-only com.victronenergy.acsystem service maps the House selector
@@ -52,6 +61,7 @@ import struct
 import subprocess
 import sys
 import time
+import traceback
 from datetime import datetime
 from decimal import Decimal
 
@@ -91,7 +101,7 @@ SERVICE_NAME = "com.victronenergy.genset.scheiber"
 DEVICE_INSTANCE = 40
 PRODUCT_ID = 0xFFFF
 PRODUCT_NAME = "Scheiber Generator"
-BRIDGE_VERSION = "5.10.4"
+BRIDGE_VERSION = "5.11.0"
 
 # Synthetic, receive-only AC-system service used to describe the vessel's
 # physical House source selector to Venus OS.  Venus otherwise sees the Shore
@@ -154,6 +164,40 @@ SOURCE_OFF = 0x01
 SOURCE_SHORE = 0x02
 SOURCE_GENERATOR = 0x04
 SOURCE_INVERTER = 0x08
+VALID_APPLIED_SOURCES = (
+    SOURCE_OFF,
+    SOURCE_SHORE,
+    SOURCE_GENERATOR,
+    SOURCE_INVERTER,
+)
+SOURCE_NAMES = {
+    SOURCE_OFF: "OFF",
+    SOURCE_SHORE: "SHORE",
+    SOURCE_GENERATOR: "GENERATOR",
+    SOURCE_INVERTER: "INVERTER",
+}
+
+# Applied-source frames (0x02400B88 / 0x02400B90) are edge-triggered: a panel
+# only sends one when its selector changes.  The bridge therefore re-queries
+# them with a payload-free RTR: quickly while the House source is unknown
+# (e.g. the panel missed the query at connect), then slowly to recover any
+# lost edge.  The RTR carries no selection payload and changes nothing.
+APPLIED_SOURCE_QUERY_UNKNOWN_INTERVAL = 5.0
+APPLIED_SOURCE_QUERY_INTERVAL = 60.0
+APPLIED_SOURCE_UNANSWERED_LOG_EVERY = 12
+
+# With the House selector left on GENERATOR, the generator itself may be
+# cranking, stopping, stopped or dropped out (Scheiber-side shutdown).  Only a
+# confirmed running generator feeds the House bus, so only these states let a
+# GENERATOR selection become the published active input.  During the startup
+# resync window an UNKNOWN state still trusts the selector, so a generator that
+# was already running when the bridge restarted is not hidden while resync
+# looks for running evidence.
+GENERATOR_FEEDING_STATES = ("RUNNING", "RUNNING_SETTLED")
+
+# Unexpected exceptions in the CAN receive path or the 100 ms timer are logged
+# (with traceback) at most once per this many seconds per context.
+EXCEPTION_LOG_INTERVAL = 60.0
 
 # Generator starter-battery / 0x1020 charger telemetry.
 # bytes 0..1: uint16 LE x 0.1 V (strong starter-battery correlation)
@@ -415,6 +459,9 @@ class Bridge:
         # Scheiber source-selection and panel telemetry.
         self.ac_panel_applied_source = None
         self.house_panel_applied_source = None
+        self.last_applied_source_query = None
+        self.applied_source_unanswered_queries = 0
+        self.last_exception_log = {}
         self.mastervolt_inverter_state = 1 if MASTERVOLT_DEFAULT_ENABLED else 0
         self.last_ac_panel_voltage = None
         self.last_house_panel_voltage = None
@@ -513,6 +560,24 @@ class Bridge:
         except Exception:
             pass
 
+    def log_rate_limited(self, key, msg):
+        """Log msg at most once per EXCEPTION_LOG_INTERVAL for this key."""
+        now = time.monotonic()
+        last = self.last_exception_log.get(key)
+        if last is not None and now - last < EXCEPTION_LOG_INTERVAL:
+            return
+        self.last_exception_log[key] = now
+        self.log(msg)
+
+    def log_exception(self, context, exc):
+        """Log an unexpected exception without killing the GLib callback."""
+        self.log_rate_limited(
+            context,
+            "ERROR: unexpected exception in {}: {!r}\n{}".format(
+                context, exc, traceback.format_exc().rstrip()
+            ),
+        )
+
     def write_status(self):
         try:
             command_start = self.service["/Start"] if self.service else None
@@ -582,6 +647,10 @@ class Bridge:
                 self.service["/Scheiber/HousePanelAppliedSourceText"]
                 if self.service
                 else None
+            ),
+            "house_panel_selector_source": self.house_panel_applied_source,
+            "house_panel_selector_source_text": SOURCE_NAMES.get(
+                self.house_panel_applied_source
             ),
             "mastervolt_inverter_state": self.mastervolt_inverter_state,
             "mastervolt_inverter_state_text": (
@@ -712,6 +781,11 @@ class Bridge:
         self.service.add_path("/Scheiber/AcPanelAppliedSourceText", None)
         self.service.add_path("/Scheiber/HousePanelAppliedSource", None)
         self.service.add_path("/Scheiber/HousePanelAppliedSourceText", None)
+        # Raw House selector position (HousePanelAppliedSource is the source
+        # actually feeding the bus, e.g. INVERTER with the selector on a
+        # stopped generator).
+        self.service.add_path("/Scheiber/HousePanelSelectorSource", None)
+        self.service.add_path("/Scheiber/HousePanelSelectorSourceText", None)
         self.service.add_path(
             "/Scheiber/MastervoltInverterState",
             1 if MASTERVOLT_DEFAULT_ENABLED else 0,
@@ -1294,6 +1368,10 @@ class Bridge:
 
         The Mastervolt is normally enabled as a fallback.  Its enabled state
         must not override explicit SHORE or GENERATOR applied-state feedback.
+
+        A GENERATOR selection only counts while generator_feeding_house():
+        with the selector left on GENERATOR and the engine cranking, stopping
+        or stopped, the House bus falls back to the Mastervolt (or is off).
         """
         now = time.monotonic()
         has_voltage = (
@@ -1303,15 +1381,25 @@ class Bridge:
             and 80.0 <= float(self.last_house_panel_voltage) <= 300.0
         )
 
-        if self.house_panel_applied_source in (
+        applied = self.house_panel_applied_source
+        if applied == SOURCE_GENERATOR and not self.generator_feeding_house():
+            applied = SOURCE_OFF
+
+        if applied in (
             SOURCE_SHORE,
             SOURCE_GENERATOR,
             SOURCE_INVERTER,
         ):
-            return self.house_panel_applied_source
+            return applied
         if self.mastervolt_inverter_state == 1 and has_voltage:
             return SOURCE_INVERTER
-        return self.house_panel_applied_source
+        return applied
+
+    def generator_feeding_house(self):
+        """True when a GENERATOR House selection is really powered."""
+        if self.actual_state in GENERATOR_FEEDING_STATES:
+            return True
+        return self.actual_state == "UNKNOWN" and self.startup_resync_active
 
     def update_ac_sources(self):
         """Update applied AC source telemetry and Mastervolt inverter state."""
@@ -1343,6 +1431,12 @@ class Bridge:
             self.service["/Scheiber/AcPanelAppliedSourceText"] = ac_name
             self.service["/Scheiber/HousePanelAppliedSource"] = house_source_effective
             self.service["/Scheiber/HousePanelAppliedSourceText"] = house_name
+            self.service["/Scheiber/HousePanelSelectorSource"] = (
+                self.house_panel_applied_source
+            )
+            self.service["/Scheiber/HousePanelSelectorSourceText"] = (
+                SOURCE_NAMES.get(self.house_panel_applied_source)
+            )
             self.service["/Scheiber/MastervoltInverterState"] = 1 if is_enabled else 0
             self.service["/Scheiber/MastervoltInverterStateText"] = (
                 "ON" if is_enabled else "OFF"
@@ -2090,7 +2184,10 @@ class Bridge:
                 struct.pack(
                     "=II",
                     can_id | CAN_EFF_FLAG,
-                    CAN_EFF_MASK | CAN_EFF_FLAG,
+                    # RTR flag in the mask: accept data frames only.  Another
+                    # node's remote request carries no payload and must never
+                    # be decoded as telemetry or applied-source feedback.
+                    CAN_EFF_MASK | CAN_EFF_FLAG | CAN_RTR_FLAG,
                 )
                 for can_id in CAN_FILTER_IDS
             )
@@ -2139,17 +2236,19 @@ class Bridge:
             self.write_status()
             return False
 
-    def request_applied_source_state(self):
-        """Query both panels once for their current applied source.
+    def request_applied_source_state(self, verbose=True):
+        """Query both panels for their current applied source.
 
         These are remote-transmission requests for the receive-only applied
-        state IDs.  They contain no source-selection payload and are not
-        retried automatically.  Both installed panels were live-verified to
-        answer with their current 0x01/0x02/0x04 applied-source enum.
+        state IDs.  They contain no source-selection payload.  Both installed
+        panels were live-verified to answer with their current
+        0x01/0x02/0x04 applied-source enum.  Sent once at connect and then
+        re-sent by maybe_requery_applied_source().
         """
         if self.can is None:
             return
 
+        self.last_applied_source_query = time.monotonic()
         for can_id, label in (
             (HOUSE_PANEL_APPLIED_ID, "House"),
             (AC_PANEL_APPLIED_ID, "A/C"),
@@ -2162,17 +2261,56 @@ class Bridge:
                     b"",
                 )
                 self.can.send(frame)
-                self.log(
-                    "TX RTR applied-source state query: {} panel {:08X}".format(
-                        label, can_id
+                if verbose:
+                    self.log(
+                        "TX RTR applied-source state query: {} panel {:08X}".format(
+                            label, can_id
+                        )
                     )
-                )
             except OSError as e:
-                self.log(
+                self.log_rate_limited(
+                    "applied-source query " + label,
                     "Applied-source state query failed for {} panel: {}".format(
                         label, e
+                    ),
+                )
+
+    def maybe_requery_applied_source(self, now):
+        """Re-send the applied-source RTR query on a schedule.
+
+        Every APPLIED_SOURCE_QUERY_UNKNOWN_INTERVAL seconds while the House
+        source is still unknown, otherwise every APPLIED_SOURCE_QUERY_INTERVAL
+        seconds so a lost edge frame cannot leave a stale source forever.
+        """
+        if self.can is None:
+            return
+
+        house_unknown = self.house_panel_applied_source is None
+        interval = (
+            APPLIED_SOURCE_QUERY_UNKNOWN_INTERVAL
+            if house_unknown
+            else APPLIED_SOURCE_QUERY_INTERVAL
+        )
+        if (
+            self.last_applied_source_query is not None
+            and now - self.last_applied_source_query < interval
+        ):
+            return
+
+        if house_unknown:
+            self.applied_source_unanswered_queries += 1
+            if (
+                self.applied_source_unanswered_queries
+                % APPLIED_SOURCE_UNANSWERED_LOG_EVERY
+                == 1
+            ):
+                self.log(
+                    "WARNING: House panel applied source still unknown; "
+                    "re-sending RTR query (attempt {})".format(
+                        self.applied_source_unanswered_queries
                     )
                 )
+        self.request_applied_source_state(verbose=False)
 
     def schedule_can_retry(self):
         if self.can_retry_id is None:
@@ -2415,7 +2553,15 @@ class Bridge:
                 if len(frame) != 16:
                     continue
 
-                self.process_can(frame)
+                try:
+                    self.process_can(frame)
+                except OSError:
+                    raise
+                except Exception as e:
+                    # A decode bug must not remove this GLib watch: that would
+                    # silently freeze every CAN-derived value while /Connected
+                    # stays 1.
+                    self.log_exception("CAN frame processing", e)
 
         except OSError as e:
             self.disconnect_can(str(e))
@@ -2425,6 +2571,10 @@ class Bridge:
 
     def process_can(self, frame):
         can_id_raw, dlc, payload = struct.unpack("=IB3x8s", frame)
+        if can_id_raw & CAN_RTR_FLAG:
+            # Remote request from another node: its DLC is the requested
+            # length and its payload is empty, so it carries no state.
+            return
         can_id = can_id_raw & CAN_EFF_MASK
         data = payload[:dlc]
 
@@ -2541,24 +2691,29 @@ class Bridge:
         # --------------------------------------------------------------
         if can_id in (AC_PANEL_APPLIED_ID, HOUSE_PANEL_APPLIED_ID) and len(data) >= 1:
             source = int(data[0])
-            source_name = {
-                SOURCE_OFF: "OFF",
-                SOURCE_SHORE: "SHORE",
-                SOURCE_GENERATOR: "GENERATOR",
-            }.get(source, "UNKNOWN")
+            label = "AC" if can_id == AC_PANEL_APPLIED_ID else "House"
+
+            if source not in VALID_APPLIED_SOURCES:
+                self.log(
+                    "RX {} panel applied source ignored: invalid value "
+                    "{:02X}".format(label, source)
+                )
+                return
 
             if can_id == AC_PANEL_APPLIED_ID:
+                previous = self.ac_panel_applied_source
                 self.ac_panel_applied_source = source
-                self.log(
-                    "RX AC panel applied source: {} ({:02X})".format(
-                        source_name, source
-                    )
-                )
             else:
+                previous = self.house_panel_applied_source
                 self.house_panel_applied_source = source
+                self.applied_source_unanswered_queries = 0
+
+            # Periodic RTR re-queries return the unchanged state every minute;
+            # only log real changes (and the first answer).
+            if source != previous:
                 self.log(
-                    "RX House panel applied source: {} ({:02X})".format(
-                        source_name, source
+                    "RX {} panel applied source: {} ({:02X})".format(
+                        label, SOURCE_NAMES[source], source
                     )
                 )
 
@@ -2890,6 +3045,22 @@ class Bridge:
                         )
                     )
 
+            elif (
+                frequency <= STOPPED_FREQ_MAX
+                and self.house_panel_applied_source != SOURCE_GENERATOR
+            ):
+                # 0x005A1020 (and the 0x00501020 charger AC) is measured by a
+                # charger on the House bus: it reads 0 Hz whenever the House
+                # selector is not on GENERATOR, even with the engine running
+                # (capture 144.5-168.9 s).  Not stop evidence; the state frames
+                # (04/05 STOPPING, 00 OFF_IDLE ~60 s later) still are.
+                self.log(
+                    "0 Hz not treated as a stop: House selector is {}, so the "
+                    "House-bus frequency cannot see the generator".format(
+                        SOURCE_NAMES.get(self.house_panel_applied_source, "UNKNOWN")
+                    )
+                )
+
             elif frequency <= STOPPED_FREQ_MAX:
                 if self.startup_resync_active:
                     self.startup_resync_active = False
@@ -2915,7 +3086,23 @@ class Bridge:
     # ------------------------------------------------------------------
 
     def timer_tick(self):
+        # Always return True: an exception escaping a GLib timeout callback
+        # would cancel the 100 ms timer for the rest of the process lifetime.
+        try:
+            self._timer_tick()
+        except Exception as e:
+            self.log_exception("timer tick", e)
+        return True
+
+    def _timer_tick(self):
         now = time.monotonic()
+
+        # Own try: a persistent failure here must not skip every later
+        # publication step of the tick.
+        try:
+            self.maybe_requery_applied_source(now)
+        except Exception as e:
+            self.log_exception("applied-source re-query", e)
 
         # Keep a numeric snapshot of ManualStart/ManualStartTimer and ownership
         # while the manager is healthy. This is what lets a timed/manual run
@@ -3020,7 +3207,10 @@ class Bridge:
         self.update_genset_ac_voltage_publication()
         self.update_shore_power_publication()
         self.update_mastervolt_inverter_publication()
-        self.update_acsystem_publication()
+        # update_ac_sources() also refreshes the acsystem publication.  It runs
+        # every tick because the effective House source depends on the
+        # generator state, not only on applied-source frames.
+        self.update_ac_sources()
 
         # Periodic starter-battery smart low-voltage alarm evaluation
         for k in ("generator", "engine_port", "engine_starboard"):

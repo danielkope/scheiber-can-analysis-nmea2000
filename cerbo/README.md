@@ -114,10 +114,10 @@ cerbo/install.sh                    transactional installer/updater
 cerbo/uninstall.sh                  disables both services
 ```
 
-The telemetry bridge is version `5.10.4`, with canonical SHA-256:
+The telemetry bridge is version `5.11.0`, with canonical SHA-256:
 
 ```text
-d7dd3ef2486e084ff66f2e610ca50b32c0a9b181dcf808b115be235cfb6973d6
+baa1c3aed2d8595fd2907d21e843e3056276b106046e3dd7d4c182298df7dd98
 ```
 
 ## Fresh installation or update with curl
@@ -232,11 +232,11 @@ The repository includes ready-to-use Node-RED flows installed automatically when
 - Monitors applied source selectors (Shore Power, Generator, MasterVolt Inverter, OFF) and live voltages.
 - Emits real-time state object to Node-RED debug dashboard and automation logic.
 
-### 4. Generator-Only House Charger (`node-red-house-charger-flow.json`)
-- Uses Victron's canonical `/Ac/ActiveIn/Source` and permits charging only when it equals `2` (Generator).
-- Starts an automatic cycle below 80% SoC and retains that automatic cycle to 92%.
-- Keeps manual override state separate from automatic hysteresis, so turning GX Relay 1 OFF immediately cancels a manual cycle.
-- Drives GX Relay 2 as the third-party charger output; an invalid SoC, a non-Generator source, or SoC at/above 92% forces it OFF.
+### 4. Third-Party House Charger (`node-red-house-charger-flow.json`)
+- Automatic cycles run only on Generator (Victron `/Ac/ActiveIn/Source` = `2`): a cycle starts below 80% SoC and is retained to 92%. An invalid SoC or a non-Generator source ends it.
+- Manual override (GX Relay 1) ON: the flow stops writing GX Relay 2, so the third-party charger is purely manual. Switch Relay 2 on to charge, regardless of AC source or SoC.
+- Manual override OFF: the flow takes Relay 2 back and applies the automatic state, which normally switches the charger OFF unless an automatic Generator cycle is active.
+- The node status shows `generator=` / `shore=` source detection for diagnostics; shore detection does not gate charging.
 
 Read [`../docs/AC_POWER_AND_INVERTERS.md`](../docs/AC_POWER_AND_INVERTERS.md) for the complete 230V AC distribution, Scheiber transfer contactors, and inverter architecture.
 

@@ -129,6 +129,10 @@ Bridge v5.4.1 therefore caches manager manual/timer/condition state and, when th
 
 This recovery path was observed working in live logs.
 
+## House-bus frequency caveat
+
+`0x005A1020` is measured by the generator charger on the House bus, not at the generator. With the engine running it reads 0 Hz whenever the House selector is not on Generator (capture 144.5–168.9 s: House OFF/Shore, no `04/05/00` state, frequency 0 Hz; 50 Hz again 1.6 s after the House returned to Generator). Bridge 5.11.0 confirms `STOPPED` from 0 Hz only while the House selector is on Generator; with the House elsewhere a stop is `STOPPING` (`04/05`) until `OFF_IDLE` (`00`) about 60 s later.
+
 ## Post-stop `OFF_IDLE` caveat
 
 `STOPPED` at 0 Hz means the engine/frequency has stopped, but the Scheiber controller may still be settling. In live testing, `02440B88#00` arrived roughly a minute later. A START sent about 15 s after STOP, before `#00`, was transmitted but ignored. A later START from `OFF_IDLE` succeeded normally.

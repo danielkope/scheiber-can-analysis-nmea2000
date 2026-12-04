@@ -57,8 +57,8 @@ The complete canonical runtime source is checked in directly as [`cerbo/bridge.p
 Current bridge:
 
 ```text
-version 5.10.4
-SHA-256 d7dd3ef2486e084ff66f2e610ca50b32c0a9b181dcf808b115be235cfb6973d6
+version 5.11.0
+SHA-256 baa1c3aed2d8595fd2907d21e843e3056276b106046e3dd7d4c182298df7dd98
 ```
 
 ### Fresh install or update
@@ -174,6 +174,8 @@ See [`docs/GENERATOR_LIFECYCLE.md`](docs/GENERATOR_LIFECYCLE.md) and [`docs/CERB
 
 Live testing separated the generator-specific `0x005A1020` signal from the shared `0x02040898` AC telemetry. With the generator off and shore power present, `0x005A1020` stayed at 0 Hz while `0x02040898` still reported approximately 235 V / 50 Hz. The Cerbo bridge therefore uses `0x005A1020` as generator-specific frequency and treats `0x02040898` as shared/fallback AC telemetry only.
 
+The 2026-08 capture refines this: `0x005A1020` (and the AC voltage in `0x00501020`) is measured by the generator charger on the House bus. It drops to 0 within about a second of the House selector leaving Generator and returns when it switches back, while the engine keeps running and the controller sends no stop state (capture 144.5–168.9 s). Bridge 5.11.0 therefore treats 0 Hz as stop evidence only while the House selector is on Generator; otherwise the `02440B88` state frames decide (`04/05` STOPPING, then `00` OFF_IDLE about 60 s later).
+
 ### Six house batteries
 
 Each IBS has a primary measurement frame and a companion capacity/status frame:
@@ -255,6 +257,18 @@ python3 scripts/live_monitor.py --channel can1
 ```
 
 These analysis scripts remain passive/read-only.
+
+## Simulated panel regression tests
+
+`scripts/scheiber_sim.py` runs the real `cerbo/bridge.py` off-device against a simulated Scheiber bus and a virtual clock. Simulated House / A/C source panels, the generator, and other nodes put the captured frames on that bus (edge-only applied-source frames, the brief OFF during a switch, RTR replies, change-only generator frequency, the House-bus charger frame). Each scenario prints what Venus OS would see: `/Ac/ActiveIn/Source`, the House selector, the genset state, the shore meter and, with Node.js installed, GX Relay 2 as driven by the real house-charger Node-RED function.
+
+```bash
+python3 scripts/scheiber_sim.py --list
+python3 scripts/scheiber_sim.py
+python3 scripts/scheiber_sim.py shore_first_query_lost --log
+```
+
+`capture_replay` replays the real 229 s capture through the bridge. A scenario marked `@known_issue` documents an open bug and is reported as an expected failure; none is open at the moment. All scenarios also run in the unit-test suite (`python3 -m unittest discover -s tests`).
 
 ## Engineering report
 

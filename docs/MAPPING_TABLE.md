@@ -94,4 +94,4 @@ The bridge consumes applied source state and panel voltage only. It intentionall
 0x02440B88   generator feedback/state
 ```
 
-Bridge v5.10.4 transmits only the live-validated generator START/STOP and switch momentary-actuation commands. It also sends one payload-free RTR state query for each applied AC-source ID (`0x02400B88` / `0x02400B90`) when SocketCAN connects; these queries return the current panel selection and are not retried automatically. No automatic control-command retries are sent.
+Bridge v5.11.0 transmits only the live-validated generator START/STOP and switch momentary-actuation commands. It also sends a payload-free RTR state query for each applied AC-source ID (`0x02400B88` / `0x02400B90`) when SocketCAN connects, then repeats it every 5 s while the House source is unknown and every 60 s afterwards, because the panels only send these frames on a selector change. The queries return the current panel selection and change nothing. Remote requests from other nodes are filtered out and never decoded as a source. No automatic control-command retries are sent.
